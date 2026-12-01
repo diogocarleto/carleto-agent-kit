@@ -5,6 +5,7 @@
 ### Virtual threads
 
 **Imperative code on virtual threads: put `@RunOnVirtualThread` (`io.smallrye.common.annotation`) on a resource class whose endpoints block on I/O (the database, a REST client), which is most of them here; a class that only computes stays on the worker pool.** Quarkus REST reads the method first, then the class. Without it a blocking method runs on a worker thread, not a virtual one. The build fails when the JDK or the compile `release` lacks virtual threads — the Java 21 baseline in `code-style.md` covers both.
+⚠ A resource method that must return `Multi`/`Uni` (e.g. SSE) needs `@Blocking` next to `@RunOnVirtualThread` on the method: without it, a method that reads a request body runs on the event loop, and a class-level `@RunOnVirtualThread` does not prevent it (boot logs `a method was both @NonBlocking and @RunOnVirtualThread`). For SSE, reject before returning the `Multi` (method body or a request filter): a failure inside it arrives after the 200 headers, as a dropped connection.
 
 - ⚠ **Lock with `ReentrantLock`, never `synchronized`, where a lock is held across blocking work.** On the Java 21 baseline a virtual thread blocking inside a `synchronized` region pins its carrier thread, so a handful can starve every request. (JDK 24 lifted that pinning — re-measure before relaxing this if the baseline moves.)
 - **Blocking I/O is fine** on a virtual thread — that is the point. Long CPU-bound work is not: give it its own bounded executor so it cannot occupy carriers requests need.
