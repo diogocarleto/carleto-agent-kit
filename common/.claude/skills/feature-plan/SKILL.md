@@ -72,7 +72,7 @@ Conversational, not a form. Aim for short exchanges. Cover:
 - **Out of Scope (V1)** — explicit exclusions; candidate follow-ups go here.
 - **Acceptance Criteria** — observable outcomes, not implementation tasks.
 - **Design sketch** — explore as deep as the feature needs; *write* only enough to write the Test Plan against:
-  - Affected existing files — read the code where the feature lands. For an expansion, follow `structure.yml` to sibling projects whose source lives outside this repo.
+  - Affected existing files — read the code where the feature lands. For an expansion, follow `structure.yml` to sibling projects whose source lives outside this repo. Before planning a new helper or utility, reuse what the shared modules already provide (module memory, util packages) — a duplicate is a review finding.
   - New entities/models with key fields.
   - Endpoints (method, path, auth).
   - Frontend layers touched (if any).
@@ -112,13 +112,13 @@ The other half of the gate. Walk every tier the feature touches; **omit tiers it
 
 For each applicable tier, propose 2–4 bullets and let the user accept, edit, or add. Reference `testing.md` baselines but don't re-list them mechanically — call out only **deviations from baseline** or **feature-specific behaviors**.
 
-Tiers in order — use the names and suffixes **this stack's `testing.md` defines**, never a fixed ladder:
+Tiers in order — use the names and suffixes **this stack's `testing.md` defines**, never a fixed ladder; a test's tier follows what it reaches, not the protocol it speaks (the stack's `testing.md` says where each reach lands):
 
 - **Service** (mocked) — business rule behaviors, validation failures, edge cases. One bullet per distinct behavior.
 - **Mapper** — whenever the feature adds or changes a mapper, **even a pure field-to-field one**: it is the API↔domain contract. Omit only where the stack defines no mapper tier.
 - **Resource / endpoint** (full E2E) — the contract per route. `testing.md` carries this stack's status-code baseline; note only **deviations** from it, otherwise one bullet per route is enough.
 - **Integration** (real infrastructure) — only for repository queries beyond the trivial finders, aggregation pipelines, or whatever real dependency the stack's integration tier stands up.
-- **Expensive / opt-in integration** — only where the stack defines such a tier and the feature involves what it guards (typically external provider clients).
+- **Expensive / opt-in integration** — only where the stack defines such a tier and the feature involves what it guards (any real third party — a provider API or an LLM — whatever the transport).
 - **Frontend/UI verification** — only if screens, routes, native views, or design-system surfaces change. Cover responsive/device behavior, accessibility, state coverage, and visual verification entry points.
 
 ⚠ **The tier set belongs to the stack, not to this list** — a stack may ship two tiers or six, and the suffix is often a *build decision* rather than a label: a test named for the wrong tier can silently stop running in the default CI pass. Read `testing.md` → "What Each Layer Must Prove" and walk what it actually defines.
@@ -157,7 +157,7 @@ Plan depth — stable → full, volatile → Provisional):
    when no planned phase produces that evidence. Ask the user to confirm product-semantic decisions
    and mark them `owner-confirmed`. With a decision add-on on, a fork with ≥ 2 viable options the user has not already ruled on goes to it first, one per fork, coupled ones together, as its contract says — which also says when the user rules and how the line is locked. A deferral it asks for still names its resolving phase, adding a Spike phase before it when no earlier phase does the work. A product-semantic one passes only as Ready gate 6 allows (`plan-shaping.md`).
 3. Write its Execution Plan phases — per-phase `Tier`/`Reviewer`/`Effort`, `Complexity:` with its
-   basis (`plan-shaping.md` → Phase complexity), `Reads:`, tests folded in — sized per the
+   basis (`plan-shaping.md` → Phase complexity), `Reads:`, tests folded in (`execution-loop.md` → Tests ride with the code) — sized per the
    TEMPLATE's Execution Plan sizing.
 4. Map each Acceptance Criterion to the phase(s) that deliver it.
 
@@ -180,7 +180,7 @@ Then:
 
 ## Don't
 
-- Don't load a convention skill the user hasn't confirmed (step 1), and never load them all by default. The confirmed ones check the contracts the plan writes: paths, status codes, indexes, recipe phases such as a DCR. The plan stays product-shaped.
+- Don't load a convention skill the user hasn't confirmed (step 1), and never load them all by default. The confirmed ones check the contracts the plan writes: paths, status codes, indexes, recipe phases such as a DCR, test class names and tier suffixes, fixture names, and each new class's function-vs-object form. The plan stays product-shaped.
 - Don't *dump* the exploration into the plan. Explore as deep as the feature needs — planning is where that cost is paid **once** — then write it short: durable discovery goes to `## Reference` (symbol map, invariants, consumer touchpoints) so no slice re-explores it, and the prose stays at `doc-style.md`'s budget.
 - Don't write a `<Co-Authored-By>` trailer or commit anything. File creation only.
 - Don't ask the user to confirm between every micro-step. One confirmation before writing is enough.

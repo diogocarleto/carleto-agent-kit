@@ -13,7 +13,7 @@ Convention sources — read `.agent-kit/common/conventions/backend/testing.md` i
 
 ### 1. Pick scope
 
-From `git diff --name-only HEAD`, pick the narrowest scope that still covers the change, then build the
+From `git status --porcelain -uall` (untracked files included), pick the narrowest scope that still covers the change, then build the
 command from `build-commands.md` — never assume a build tool from the file extensions:
 - Only test files changed → just those test files / classes
 - Single domain → that domain's tests (a name filter, if the runner supports one)
@@ -31,6 +31,7 @@ These assume the naming and tooling the stack declares in `conventions/backend/t
 - `*IntegrationTests` not mocking external provider clients → suggest `*ExpensiveIntegrationTests`
 - Low-value assertions only (Lombok round-trips, Jackson/BSON without custom (de)serializer/codec, `verify(mock).foo(...)` as sole assertion) → flag
 - Raw `assertEquals` chains instead of `*AssertUtils`, or raw RestAssured `given()` instead of `RequestHelper` → flag
+- Any breach of the stack `testing.md`'s class/fixture naming, tier, config-variation or mocking rules → flag
 - Not-found tests asserting `HttpStatusEnum.NOT_FOUND` → flag if the project's API conventions (see `conventions/backend/api.md`) define not-found as `NO_CONTENT` (204); flag any test asserting the wrong not-found status per those conventions
 
 ### 3. Gap detection on changed production files

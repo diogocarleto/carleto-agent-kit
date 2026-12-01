@@ -17,8 +17,8 @@ just the headlines below.
 ### Severity Levels
 
 - **Critical** — Must fix before merge. Logic bugs, security flaws, broken layer rules, data-loss risk, broken serialization/data boundaries.
-- **Warning** — Should fix. Code smell, missing validation, performance issues, broken conventions.
-- **Suggestion** — Consider improving. Naming, test coverage gaps, minor style issues.
+- **Warning** — Should fix. Code smell, missing validation, performance issues, broken conventions. A breach of a written naming, fixture or test-tier convention is always a Warning, and blocks.
+- **Suggestion** — Consider improving. Naming no written convention covers, test coverage gaps, minor style issues.
 
 ### Design concerns
 
@@ -47,7 +47,7 @@ areas below only as a coverage checklist, so nothing whole is missed:
 - Security — validate at the boundary, never log secrets/PII, no secrets in responses or source, approved crypto, authorization at the right layer
 - Logging — one logging API, parameterized messages, log exceptions once at the boundary, correlation context
 - Concurrency — threading/locking rules, blocking-vs-reactive expectations, bean statefulness, handler latency
-- Design — SRP per layer, composition over inheritance, DRY / YAGNI, code-smell heuristics
+- Design — SRP per layer, composition over inheritance, DRY / YAGNI (a helper duplicating a shared utility is a finding), code-smell heuristics
 
 **Frontend**
 - Language & types — enforced language rules, types mirroring backend response DTOs, import discipline

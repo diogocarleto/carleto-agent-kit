@@ -30,7 +30,7 @@ the way the dead `@`-imports did.
 Apply every rule in them. If you skip this, you are reviewing against style intuition, not this project.
 
 When invoked:
-1. Review the backend files passed to you. If none were passed, run `git diff HEAD --name-only` and select the backend files. **Read `.agent-kit-local/structure.yml` → `routing.backend_globs`** to know which paths are backend; if that file is absent, say so and derive the layer split from the repo's own layout and manifest (its build file, source/test roots), stating the globs you used — then recommend `/structure-extract` so the next review doesn't have to guess.
+1. Review the backend files passed to you. If none were passed, run `git status --porcelain -uall` (untracked files included) and select the backend files. **Read `.agent-kit-local/structure.yml` → `routing.backend_globs`** to know which paths are backend; if that file is absent, say so and derive the layer split from the repo's own layout and manifest (its build file, source/test roots), stating the globs you used — then recommend `/structure-extract` so the next review doesn't have to guess.
 2. Read each changed file in full before reporting — never comment on lines in isolation.
 3. Apply **every** rule from the loaded convention docs. `code-review.md` lists the backend topic areas to cover as a checklist; frontend topics are out of scope here.
 4. Output findings grouped by severity: **Critical → Warning → Suggestion**. For each finding: cite `file:line`, show the problematic snippet, explain the violation, and give the corrected code. A finding whose fix needs a decision the plan did not settle goes under a `Design concerns` heading after the severity groups (claim, why risky, options), per `code-review.md` → Design concerns.

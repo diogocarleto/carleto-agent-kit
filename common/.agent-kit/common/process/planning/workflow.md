@@ -5,7 +5,7 @@ The skills and agents in this project are designed to compose. A typical feature
 1. **Decide** — invoke `/brainstorm` if the idea is still open and may be killed; skip if you've already committed to building it. At its **Forge** register `/brainstorm` runs a kill-or-keep gauntlet and materializes a survivor into `planning/ideas/<slug>.md` (Status `Survived`) — promote that to a feature here. Skip straight to step 2 only when the idea has already survived (or never needed the gauntlet).
 2. **Plan** — invoke `/feature-plan` to write `.agent-kit-local/planning/features/<slug>.md` from `TEMPLATE.md`, every slice planned to the depth its volatility allows (`plan-shaping.md` → Plan depth), and add a row to `ROADMAP.md`. Status starts as `Discovery`.
 3. **Approve** — user reviews the Test Plan, **and the `### Shape` diagram when the feature has one — which must be *verified against the code* first, not just eyeballed** (`DIAGRAMS.md` → Verify before `Ready`). The diagram ships to every implementer ungated by tier, so an unverified one is a wrong instruction repeated in every dispatch — that is how a single bad arrow compromises a whole feature. Flip Status to `Ready` only once the plan passes `plan-shaping.md` → Ready gate — every slice planned, no unowned deferral, every Acceptance Criterion mapped to a phase. Correcting an arrow costs seconds; correcting shipped code costs a refactor.
-4. **Implement** — load conventions for the layer you're touching:
+4. **Implement** — code and its tests together; load conventions for the layer you're touching:
    - Backend work → `/backend`
    - Frontend work → `/frontend`
    - UI design/craft/audit/polish/harden/adapt work → `/ui-design`

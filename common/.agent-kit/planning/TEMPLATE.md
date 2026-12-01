@@ -111,7 +111,7 @@ User or admin observable outcomes that define "done". These are not implementati
 >
 > Authoring tips:
 > - One bullet per distinct behavior. Not "test login" — "login with valid credentials returns a session; wrong password returns 401."
-> - Add only the tiers this feature touches (Service / Integration / Resource / Expensive). Omit the rest.
+> - Add only the tiers this feature touches (Service / Integration / Resource / Expensive), named by the stack's suffixes (its `testing.md`). Omit the rest.
 > - Don't re-list baseline cases from `testing.md` unless the feature deviates.
 > - Optional `### Not tested (and why)` subsection — only for surprising skips (e.g., "skipping expensive tests — already covered under ArtistDiscovery"). Skip it if no surprising skips.
 
@@ -187,7 +187,7 @@ Brief scope description.
 
 > Phases are sequential. Tasks marked ‖ within a phase can run in parallel.
 >
-> **Tests are NOT a trailing phase.** Every phase that ships testable behavior ships its own tests in the same phase (per `.agent-kit/common/process/planning/execution-loop.md` step 4 — never defer test authoring to a later "tests" phase). The patterns below name the *layer* each phase builds; the tests for that layer live inside it.
+> **Tests are NOT a trailing phase** — `.agent-kit/common/process/planning/execution-loop.md` → Tests ride with the code. The patterns below name the *layer* each phase builds; the tests for that layer live inside it.
 >
 > Choose the pattern that fits your feature, or define your own:
 >
