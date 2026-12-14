@@ -52,7 +52,9 @@ mvn test -Dtest=UserServiceTests#saveDuplicateEmail
 mvn verify -Pintegration-tests -Dit.test=UserIntegrationTests
 
 # Scope a run to one module WITHOUT -Dtest, so the profile's excludes still apply
-mvn clean verify -Pintegration-tests -pl <module> -am
+mvn clean verify -Pintegration-tests -pl <module>[,<consumer-module>]
 ```
+
+⚠ `-am` also tests every upstream module. Phase gate: name the edited modules and their consumers in `-pl`, no `-am` (upstream not yet installed: `mvn install -pl <modules> -am -DskipTests` once).
 
 Integration and resource tiers need Docker (the database via Testcontainers) and, for `*ResourceTests`, a deployed application — see the RUNTIME GAP above.

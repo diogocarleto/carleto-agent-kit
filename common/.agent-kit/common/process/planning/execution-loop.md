@@ -2,7 +2,7 @@
 
 When a feature plan is `Ready` or `In Progress`, apply this loop after each phase and continue autonomously into subsequent phases and slices. One short update at each phase boundary (what shipped, what's next) — no per-tool narration, no per-phase approval. Two carve-outs stop the run: a design blocker (step 2) and `/feature-execute`'s decision checkpoint. A decision add-on the project turned on may settle a design blocker without the stop (step 2).
 
-**Scope rule — applies to every step below.** "The phase's scope" is **every module the phase edited, plus any consumer module whose source references the edited API** (e.g. editing `<module-a>` while also editing `<module-b>` means both are in scope — and so does editing only `<module-a>` if `<module-b>` imports the changed classes). Code review, fixes, compile, and tests all run against the **full** scope — not just the primary module. Catching a break in a consumer module after the fact is the failure mode this rule exists to prevent.
+**Scope rule — applies to every step below.** "The phase's scope" is **every module the phase edited, plus any consumer module whose source references the edited API** (e.g. editing `<module-a>` while also editing `<module-b>` means both are in scope — and so does editing only `<module-a>` if `<module-b>` imports the changed classes). Code review, fixes, compile, and tests all run against the **full** scope — not just the primary module. Catching a break in a consumer module after the fact is the failure mode this rule exists to prevent. A dependency the phase did not edit is built if needed, never re-tested: scope the test run to the in-scope modules by name, since a flag that pulls upstream in also runs its tests.
 
 **Dispatch rule — applies to every step below.** Each step is a dispatchable unit: run it inline or hand it to a same-harness subagent or a peer (`.agent-kit/common/process/dispatch/loop-steps.md`). Two invariants hold whatever the target: the **reviewer (steps 1/3) is always a fresh agent, never the instance that authored the code**, and the **checkpoint — commit + tag (6) + the phase-close re-stamp (7) — always stays with the orchestrator** (a dispatched step returns its diff; the orchestrator reads it — that read *is* the gate — then commits and re-stamps).
 
@@ -33,7 +33,7 @@ When a feature plan is `Ready` or `In Progress`, apply this loop after each phas
 
    Then move to the next phase.
 
-Slice-boundary work — re-verification, Provisional promotion, header + `ROADMAP.md` updates — applies on top of this loop (`/feature-execute`).
+Slice-boundary work — re-verification, Provisional promotion, header + `ROADMAP.md` updates — applies on top of this loop (`/feature-execute`). A slice closes with one whole-project test run; per-phase gates never do.
 
 ## Code-anchor lifecycle for Reference content
 
