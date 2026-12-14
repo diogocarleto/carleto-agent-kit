@@ -21,7 +21,7 @@ Apply the suffix that matches the type's role. The core's roles (`Request`, `Res
 | `Context` | Bundled inputs passed through a processing pipeline | `ImportContext` |
 | `Mapper` | MapStruct mapper | `UserMapper` |
 | `Service` | Spring bean holding business rules | `UserService` |
-| `Repository` | Spring Data repository interface for one aggregate | `UserRepository` |
+| `Repository` | The one type over one aggregate's or one infrastructure table's storage: a Spring Data interface, or a hand-written `@Repository` class (`persistence-<db>.md`) | `UserRepository` |
 | `Controller` | `@RestController` | `UserController` |
 
 ⚠ **`Properties` and `Config` are two roles, not two words for one.** A `Properties` record is bound from

@@ -8,7 +8,7 @@ Read together with `.agent-kit/persistence/core.md` and the neutral `.agent-kit/
 
 ### The repository boundary
 
-One **interface** per aggregate root extending `JpaRepository<T, ID>`. Derived method names first, `@Query` (JPQL) when derivation stops being readable, native SQL only where the dialect is the point. No class holds an `EntityManager`: when the interface genuinely cannot express a query, add a `…RepositoryCustom` fragment, and that fragment is then **the only** type touching `EntityManager`, `CriteriaBuilder` or a provider type. None of them reaches a service.
+One **interface** per aggregate root extending `JpaRepository<T, ID>`. Derived method names first, `@Query` (JPQL) when derivation stops being readable, native SQL only where the dialect is the point. When the interface genuinely cannot express a query, add a `…RepositoryCustom` fragment (implemented by `…RepositoryCustomImpl`), and that fragment is then **the only** type touching `EntityManager`, `CriteriaBuilder` or a provider type. When Spring Data fits neither the store nor the access — a store with no Spring Data module, a queue claim, a lease, a compare-and-set — one hand-written `@Repository` class is the repository instead, and the only type touching that storage. None of them reaches a service.
 
 ✅ **Prefer a derived name over `@Query` where both work.** Query methods are resolved when the repository proxy is built and Boot bootstraps repositories eagerly, so a misspelled property fails the application context at startup rather than the first request that hits it — and a derived name is checked against the metamodel, which a JPQL string is not.
 

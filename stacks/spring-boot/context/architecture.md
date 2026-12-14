@@ -19,7 +19,7 @@
 | **Controller** (`@RestController`) | HTTP only: bind, validate, convert DTO ↔ model, pick the status | inject a repository; hold a business rule; catch an exception to shape a response |
 | **Service** (`@Service`) | business rules, orchestration, its own domain's repository | know Request/Response DTOs; inject another domain's repository |
 | **Mapper** (MapStruct) | pure transformation | query, default, validate, or derive anything conditional |
-| **Repository** (Spring Data) | the one type that speaks the database's API for one domain | leak a `Specification`, a driver type or a query type beyond itself; let an entity travel past the service that owns its transaction (`persistence-<db>.md`) |
+| **Repository** | the one type that speaks the database's API for one domain | leak a `Specification`, a driver type or a query type beyond itself; let an entity travel past the service that owns its transaction (`persistence-<db>.md`) |
 
 Cross-domain data access goes through the other domain's **service**, never its repository — that boundary is what keeps a domain's invariants in one place.
 
