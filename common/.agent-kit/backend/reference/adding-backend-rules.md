@@ -1,7 +1,7 @@
 # Admitting a backend rule — or leaving it in the stack
 
 **Read this only when adding a rule to `core.md`, adding a concern file beside it, or writing a stack's
-`code-style.md` or the stack doc that pairs with `design-principles.md` or `logging.md`.** Not read with the directory — `reference/` is on-demand. The layer is edited in the kit
+`code-style.md` or the stack doc that pairs with `design-principles.md`, `logging.md` or `testing.md`.** Not read with the directory — `reference/` is on-demand. The layer is edited in the kit
 and installed back; an edit made in a project is erased by the next install.
 
 **Admission: no stack that speaks to the rule dissents.** Silence is agreement; a stack that contradicts

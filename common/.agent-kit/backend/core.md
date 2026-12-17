@@ -52,6 +52,8 @@ with the naming rules below (a framework's own naming, like FastAPI's `UserCreat
   then act.
 - **Logic is pure; I/O sits at the edges.** Output depends only on inputs — configuration, validation and
   transformation included. I/O and lifecycle effects live at the boundary that owns them.
+- **State rebuilt as a whole is swapped whole** — build the new value aside and publish it in one step;
+  never clear and refill what others are reading.
 
 ## Documentation
 

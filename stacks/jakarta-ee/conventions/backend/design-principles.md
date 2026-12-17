@@ -1,6 +1,6 @@
 ## Design Principles
 
-Read together with `.agent-kit/backend/design-principles.md`, the stack-neutral rules (YAGNI, code smells, failure-path cleanup, idempotency and compensation); this doc keeps what this stack adds, and wins where they differ.
+Read together with `.agent-kit/backend/design-principles.md`, the stack-neutral rules (YAGNI, code smells, failure-path cleanup, idempotency and compensation, library modules); this doc keeps what this stack adds, and wins where they differ.
 
 - **SRP in layers**: Resources → HTTP only. Services → business rules only. Mappers → transformation only. Repositories → data access only.
 - **Open/Closed**: extend by adding a CDI bean, a mapper or a repository method — never by widening a shared base type or an interceptor to suit one domain.

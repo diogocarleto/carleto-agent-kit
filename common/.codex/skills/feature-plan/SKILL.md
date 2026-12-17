@@ -5,7 +5,8 @@ description: Plan a new feature and produce a Ready-grade .agent-kit-local/plann
 
 Load these planning references before substantive work:
 
-- `.agent-kit/common/conventions/backend/testing.md` — if the stack ships it; a stack with no backend conventions does not
+- `.agent-kit/backend/testing.md` — the stack-neutral testing rules, always present
+- `.agent-kit/common/conventions/backend/testing.md` — if the stack ships it (it wins where it differs from the neutral file); a stack with no backend conventions does not
 - `.agent-kit/planning/TEMPLATE.md`
 - `.agent-kit-local/planning/ROADMAP.md`
 - `.agent-kit/planning/README.md`

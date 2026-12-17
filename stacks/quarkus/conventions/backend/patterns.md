@@ -31,6 +31,8 @@ Bind deployment values through a `@ConfigMapping` interface, one per concern, na
 
 ⚠ **A mapping is registered with the config only where a bean injects it** (or marks it `@Unremovable`). One read by a programmatic lookup alone is not registered, so its missing values do not fail startup.
 
+**Library modules** (`.agent-kit/backend/design-principles.md` → *Library modules*): the key catalogue is `src/main/resources/application.properties`, every line commented, excluded from the jar. A `quarkus.*` default goes in `META-INF/microprofile-config.properties` (ordinal 100, below the app's 250).
+
 ## REST Client
 
 An outbound call goes through a `quarkus-rest-client-jackson` interface annotated `@RegisterRestClient(configKey = "...")`, injected with `@RestClient` into the service that owns the integration. One interface per remote system; its payload types are plain records, and name-mapping annotations on them are fine (*Serialization boundaries* below).

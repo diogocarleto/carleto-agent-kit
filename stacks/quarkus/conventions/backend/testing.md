@@ -1,5 +1,7 @@
 ## Testing
 
+Read together with `.agent-kit/backend/testing.md`, the stack-neutral rules; this doc keeps what this stack adds, and wins where they differ.
+
 ### Tiers — the class-name suffix decides what runs
 
 | Tier | Suffix | Runs under | Reaches | Profile |
@@ -66,12 +68,13 @@ Multi-behaviour operations take `[operation][GerundBehavior][Condition]` (`proce
 - **A request/JSON counterpart runs parallel to its model enum with the same entry names**: rename one side and the pairing is a silent mismatch nothing checks.
 - **Generate ids, never hardcode them** in ad-hoc entities; a template's deterministic ids are the deliberate exception.
 - **Each domain owns an assertion helper** (`OrderAssertUtils`) with field-by-field methods for model↔request and model↔response. Raw `assertEquals` chains drift silently as fields are added.
+- **A library module's test-jar** (`.agent-kit/backend/design-principles.md` → *Library modules*): consumer fixtures in one package, none a CDI bean. ⚠ Exclude the test `application.properties` — its `%test.` keys load in consumers' tests.
 
 ### The booted tiers — `@QuarkusTest`
 
 **One application serves every `@QuarkusTest` class with the same profile and test resources.** It boots once, so a booted test is cheap after the first.
 
-- **`@TestProfile` restarts the application** when its class differs from the previous test's. Use it for config read once at boot (a `@Startup` bean, a scheduler trigger); a value read per call is cheaper to stub with the producer below. `quarkus-junit` ships a class orderer that groups tests by profile, switched on by default: do not override `junit.jupiter.testclass.order.default`.
+- **`@TestProfile` restarts the application** when its class differs from the previous test's. Use it only for config read before the app runs (build time, a config source, a scheduler trigger); a value read per call is stubbed with the producer below, and state built at boot is reloaded (below). `quarkus-junit` ships a class orderer that groups tests by profile, switched on by default: do not override `junit.jupiter.testclass.order.default`.
 - ⚠ **`@QuarkusTestResource` on one class applies to the whole test module** unless `restrictToAnnotatedClass = true`, and that restart is paid per class. Dev Services makes a custom lifecycle manager rare; check that one is needed before adding it.
 - ⚠ **The scheduler is enabled in tests.** A `@Scheduled` method fires on its real trigger during any `@QuarkusTest` (`patterns.md`). Set `%test.quarkus.scheduler.enabled=false` and call the job's method directly.
 - **Authentication** is whatever the project's mechanism accepts (`security.md` is mechanism-neutral): the 401 case sends no credentials; the 403 case a valid identity without the role.
@@ -116,6 +119,7 @@ public class UploadLimitsConfigProducer {
 - ⚠ **`@Singleton`, not `@ApplicationScoped`.** The proxy is not a mock, and `doReturn(...).when(proxy)` fails with `NotAMockException`.
 - `@Mock` is an alternative with priority 1, so the producer replaces the real mapping for every test in the module. Unstubbed, it behaves as the real one.
 - ⚠ **Unlike `@InjectMock`, this spy is never reset.** Restore it in `@BeforeEach` through its helper (`resetUploadLimits(uploadLimits)`, whose body calls `Mockito.reset`), or the next test inherits the stub.
+- **State built from config at boot** is rebuilt through a reload: stub the spy, call it, and in `@AfterEach` reset the spy and reload, so later classes see the boot state. No production reload? Add a package-private `reload()`.
 
 ### Resource tests — RestAssured
 
@@ -128,8 +132,6 @@ RestAssured is pointed at the test application's host, port and `quarkus.http.ro
 - **401 and 403 per endpoint** (`security.md`): the policy is the annotations plus two switches no single file shows, and only these tests exercise it.
 
 ### Which test type for this change?
-
-A change can hit several layers and need a test at each. Never substitute a higher tier for a lower one.
 
 | Change | Required tests |
 |--------|---------------|
@@ -177,17 +179,14 @@ Floors, not ceilings: skip a bullet only where the behaviour does not apply.
 
 ### Meaningful tests — what to write and skip
 
-A test asserts **behaviour or a contract**. If you cannot state in one sentence the business behaviour it proves, do not write it. Use realistic inputs; a value chosen only to hit a branch proves nothing about it.
+**Don't write**: Jackson round-trips with no custom serializer; a fixture asserting what you just put in it; switch branches and compile-time facts like inheritance; a booted application started to prove something plain JUnit would prove.
 
-**Don't write**: record and getter round-trips; Jackson round-trips with no custom serializer; a fixture asserting what you just put in it; switch branches and compile-time facts like inheritance; tests whose only assertion is `verify(mock).foo(...)`; trivial delegation (assert the outcome, not the wiring); one round-trip per enum value where a parameterized test covers it; a booted application started to prove something plain JUnit would prove.
-
-**Do write**: mapper tests, including pure field-to-field; anything that defaults, derives or validates during construction (all three branches in `patterns.md` → *Entity Defaults*); business rules; every endpoint contract including its auth statuses; normalization logic; regression tests for fixed bugs, always, first.
+**Do write**: mapper tests, including pure field-to-field; the construction defaults, all three branches in `patterns.md` → *Entity Defaults*; every endpoint contract including its auth statuses; normalization logic.
 
 - **Exact arguments first, inside the helpers.** Use `mockFoo` with the arguments the code is known to pass; reach for `mockFooAny…` only when the test cannot know one. A loose stub keeps passing when the code sends the wrong id, and an exact stub that misses answers Mockito's default, so assert the result for a wrong argument to fail.
 - **A mock isolates a unit; it is not evidence at a tier whose job is the real effect.** Verifying an interaction is right where wiring is the subject (a scheduled job delegates to its service). At the integration tier a mock between the test and the effect lets a suite stay green while the feature is inert. Count real work (re-executions, queries issued), not a mock's invocations.
 - **A retry that re-derives a value** (a fresh alias after a duplicate): assert the value differs between attempts, not only the attempt count.
 - **Timing assertions measure from the caller**: the delay between the caller's start and the observed event (a bound that only grows under load), never the gap between two server-side arrivals.
-- ⚠ **Retire an `assumeTrue` gate when its reason is gone**: the test still boots, then skips, and the skip reads as coverage.
 
 ### Test Plan in feature files
 

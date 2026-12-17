@@ -3,8 +3,9 @@ name: feature-plan
 description: Plan a new feature collaboratively and produce a Ready-grade .agent-kit-local/planning/features/<slug>.md plus a ROADMAP.md entry. Auto-loads project context, explores the code it lands in, walks through scope, the design shape, and a tier-by-tier Test Plan, then writes the file. Use when you've decided to build something — for open-ended exploration that may kill the idea, use /brainstorm.
 ---
 
-If `.agent-kit/common/conventions/backend/testing.md` exists, read it before writing the Test Plan — it
-sets the tiers and the meaningful-test bar the plan is judged against. (A stack with no backend
+Read `.agent-kit/backend/testing.md` (the stack-neutral rules, always present) and, if
+`.agent-kit/common/conventions/backend/testing.md` exists, that one too before writing the Test Plan — they
+set the tiers and the meaningful-test bar the plan is judged against; the stack's doc wins where they differ. (A stack with no backend
 conventions does not ship it; that is expected, not an error.)
 
 (Note: `planning.md` is already loaded via the always-on CLAUDE.md imports — do not re-read it here. Its *process* half is not: see the two companion dirs in the required reads below.)

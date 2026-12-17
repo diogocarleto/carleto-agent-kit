@@ -134,8 +134,8 @@ session carries no convention bodies.
     reference/  adding-frontend.md    not globbed — read when a stack has no frontend layer yet
   backend/  core.md              ← Tier 1: language-neutral backend INVARIANTS — global, read by /backend,
                                  /fullstack and /scaffold and the backend/fullstack reviewers on EVERY
-                                 stack. Today the code-style kernel (core.md) beside design-principles.md
-                                 and logging.md; a rule is admitted only where every
+                                 stack. Today the code-style kernel (core.md) beside design-principles.md,
+                                 logging.md and testing.md; a rule is admitted only where every
                                  stack that speaks to it agrees. ⚠ NOT common/conventions/backend/, the
                                  stack's own layer, which wins. No variants: every depth-1 *.md is read,
                                  so a further concern is a file drop

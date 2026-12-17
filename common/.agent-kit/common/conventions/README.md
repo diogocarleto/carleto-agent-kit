@@ -58,7 +58,7 @@ files live there.
   conditional, because nothing else carries one. An unsuffixed `<concern>.md` has no selector either, so
   it loads like any other doc.
 - **Beside the layers, not in them: `.agent-kit/backend/`.** The language-neutral backend invariants
-  (`core.md`, the code-style kernel; `design-principles.md`; `logging.md`) are read by the backend skills and
+  (`core.md`, the code-style kernel; `design-principles.md`; `logging.md`; `testing.md`) are read by the backend skills and
   reviewers on every stack. No variant family — every depth-1 `.md` there is read — and the stack's backend
   docs **win** where the two differ, so the stack doc that holds a file's topic opens with a "Read together
   with `.agent-kit/backend/<file>.md`" line (`code-style.md` for `core.md`).

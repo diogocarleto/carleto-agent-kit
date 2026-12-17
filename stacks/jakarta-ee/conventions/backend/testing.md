@@ -1,5 +1,7 @@
 ## Testing
 
+Read together with `.agent-kit/backend/testing.md`, the stack-neutral rules; this doc keeps what this stack adds, and wins where they differ.
+
 ### Tiers — the class-name suffix decides what runs
 
 | Tier | Suffix | May reach | Runs |
@@ -61,11 +63,9 @@ Vocabulary:
 - **Persona-specific values are overrides in the parent enum, never new entries in the nested one.** Where an entry references another domain's type, call that enum's template and derive a copy from it. Adding a per-persona id as its own entry in the nested enum makes a shared generic fixture specific to one caller.
 - **Generate ids, never hardcode them** in ad-hoc entities — a template's deterministic ids are the deliberate exception.
 - **Each domain owns an assertion helper** (`UserAssertUtils`) with field-by-field methods for model↔request and model↔response. Never raw `assertEquals` chains for object comparison; they drift silently as fields are added.
-- **`*ResourceTests` centralize the HTTP plumbing** — base URI, auth headers, JSON binding and DB cleanup live in one support class that every resource test extends. RestAssured `given()` chains are not repeated per test. Wipe what the class writes in `@BeforeEach`; a test that depends on another test's leftovers passes alone and fails in CI.
+- **`*ResourceTests` centralize the HTTP plumbing** — base URI, auth headers, JSON binding and DB cleanup live in one support class that every resource test extends. RestAssured `given()` chains are not repeated per test. Wipe what the class writes in `@BeforeEach`.
 
 ### Which test type for this change?
-
-A change can hit several layers and need tests at each — never substitute a higher tier for a lower one.
 
 | Change | Required tests |
 |--------|---------------|
@@ -95,17 +95,11 @@ Floors, not ceilings — skip a bullet only where the behaviour does not apply.
 
 ### Meaningful tests — what to write and skip
 
-A test asserts **behaviour or a contract**. If you cannot state in one sentence the business behaviour it proves, do not write it.
+**Don't write**: binding round-trips with no custom mapping or serializer; a fixture asserting what you just put in it; switch/lookup branches and compile-time facts like inheritance.
 
-**Don't write**: record and getter round-trips; binding round-trips with no custom mapping or serializer; a fixture asserting what you just put in it; switch/lookup branches and compile-time facts like inheritance; tests whose only assertion is `verify(mock).foo(...)`; trivial delegation ("the service called the repository with the same argument") — assert the outcome, not the wiring; one round-trip per enum value where a parameterized test covers the pattern.
-
-**Do write**: mapper tests, including pure field-to-field; anything that defaults, derives or validates during construction; business rules — uniqueness, state transitions, validation; every endpoint contract; normalization logic; regression tests for fixed bugs, always, first.
-
-Use **realistic inputs** — values that could appear in production. An arbitrary value chosen only to hit a branch proves nothing about the branch.
+**Do write**: mapper tests, including pure field-to-field; every endpoint contract; normalization logic.
 
 ⚠ **A cache-freshness test edits through the owning service** and never invalidates the cache manually between the warm read and the re-read — that hides a broken eviction. Clearing in setup or cleanup is fine, as is a test of the invalidation itself.
-
-⚠ **Retire an `assumeTrue` gate when its reason is gone**: the test still boots, then skips, and the skip reads as coverage. Re-check gates when the guarded mechanism changes.
 
 ### Test Plan in feature files
 

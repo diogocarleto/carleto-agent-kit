@@ -1,5 +1,7 @@
 ## Testing
 
+Read together with `.agent-kit/backend/testing.md`, the stack-neutral rules; this doc keeps what this stack adds, and wins where they differ.
+
 ### Tiers — the class-name suffix decides what runs
 
 | Tier | Suffix | Reaches | Profile |
@@ -163,8 +165,6 @@ connection string from `getReplicaSetUrl()`, which returns the same plain URL ei
 
 ### Which test type for this change?
 
-A change can hit several layers and need tests at each — never substitute a higher tier for a lower one.
-
 | Change | Required tests |
 |--------|---------------|
 | New or modified mapper, even pure field-to-field | `*Tests` — mappers are the API↔domain contract |
@@ -204,23 +204,14 @@ fixture, plus the provider's documented not-found behaviour. Never brittle exact
 
 ### Meaningful tests — what to write and skip
 
-A test asserts **behaviour or a contract**. If you cannot state in one sentence the business behaviour it
-proves, do not write it. Use realistic inputs; a value chosen only to hit a branch proves nothing about it.
+**Don't write**: Jackson round-trips with no custom serializer; a fixture asserting what you just put in
+it; switch branches and compile-time facts like inheritance; a Spring context started to prove something
+plain JUnit would prove.
 
-**Don't write**: record and getter round-trips; Jackson round-trips with no custom serializer; a fixture
-asserting what you just put in it; switch branches and compile-time facts like inheritance; tests whose
-only assertion is `verify(mock).foo(...)`; trivial delegation — assert the outcome, not the wiring; one
-round-trip per enum value where a parameterized test covers it; a Spring context started to prove
-something plain JUnit would prove.
-
-**Do write**: mapper tests, including pure field-to-field; anything that defaults, derives or validates
-during construction; business rules — uniqueness, state transitions, validation; every endpoint contract
-including its auth statuses; normalization logic; regression tests for fixed bugs, always, first.
+**Do write**: mapper tests, including pure field-to-field; every endpoint contract including its auth
+statuses; normalization logic.
 
 ⚠ **A cache-freshness test edits through the owning service** (so `@CacheEvict`/`@CachePut` fires) and never clears the cache (`CacheManager`, `cache.clear()`) between the warm read and the re-read — that hides a broken eviction. Clearing in setup or cleanup is fine, as is a test of the invalidation itself.
-
-⚠ **Retire an `assumeTrue` gate when its reason is gone**: the test still boots, then skips, and the skip
-reads as coverage. Re-check gates when the guarded mechanism changes.
 
 ⚠ **Prove "nothing was instantiated" with a counting raw `FactoryBean`**: Spring types plain classes
 without creating them, so only a raw `FactoryBean` whose constructor counts can show it (assert `0`).

@@ -42,3 +42,12 @@ creation) can fail between the two steps. Two decisions shape it:
 
 On failure leave the anchor in an interim or failed state rather than deleting it: it is the retry and
 reconcile point, and it gives an asynchronous callback a real record to land on.
+
+## Library modules
+
+A module other projects take as a dependency; an app ships its own config as usual:
+
+- **Publish its test fixtures** — stubs, helpers, contract suites — so no consumer writes its own. Keep
+  them apart from the module's own tests, list them in its README, and let none register itself in a consumer.
+- **Publish no config file at the consumer's own priority**, in any artifact — it collides with every
+  consumer's own. Defaults live in code. Document every key it reads, with its default.

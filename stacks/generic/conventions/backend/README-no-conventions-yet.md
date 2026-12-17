@@ -32,8 +32,8 @@ One topic per file. Useful first four:
 | File | Holds |
 |------|-------|
 | `code-style.md` | language features, formatter, the roles your types use — the language-neutral kernel is already in `.agent-kit/backend/core.md`; open the doc with a "Read together with" line for it (what goes where: `.agent-kit/backend/reference/adding-backend-rules.md`) |
-| `design-principles.md` | SOLID, DRY, composition — YAGNI, code smells, failure-path cleanup and the idempotency anchor are in `.agent-kit/backend/design-principles.md`; open the doc with a "Read together with" line for it. A logging doc likewise opens with a pointer to `.agent-kit/backend/logging.md` |
-| `testing.md` | what each layer must prove, what to skip |
+| `design-principles.md` | SOLID, DRY, composition — YAGNI, code smells, failure-path cleanup, the idempotency anchor and library modules are in `.agent-kit/backend/design-principles.md`; open the doc with a "Read together with" line for it. A logging doc likewise opens with a pointer to `.agent-kit/backend/logging.md` |
+| `testing.md` | what each layer must prove, what to skip — the stack-neutral testing rules are already in `.agent-kit/backend/testing.md`; open the doc with a "Read together with" line for it |
 | `api.md` | the transport boundary — status codes, payload shape, errors |
 
 `/backend` and the reviewers **glob** this directory, so adding or renaming a file needs no edit to any

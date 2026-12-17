@@ -310,11 +310,11 @@ The stack's `code-style.md` opens with its heading and the pointer to the neutra
 Read together with `.agent-kit/backend/core.md`, the stack-neutral kernel; this doc says how this stack expresses it, and wins where they differ.
 ```
 
-The gate also wants the other two neutral files named. Until the stack has a doc for each topic, add their
+The gate also wants the other three neutral files named. Until the stack has a doc for each topic, add their
 pointers to `code-style.md`; once it does, move each to the top of its own doc:
 
 ```markdown
-Read together with `.agent-kit/backend/design-principles.md` and `.agent-kit/backend/logging.md`, the stack-neutral rules; this doc keeps what this stack adds, and wins where they differ.
+Read together with `.agent-kit/backend/design-principles.md`, `.agent-kit/backend/logging.md` and `.agent-kit/backend/testing.md`, the stack-neutral rules; this doc keeps what this stack adds, and wins where they differ.
 ```
 
 Its `stack.yml`. Every list must match the tree exactly, and a key with nothing to list is omitted. Keep
@@ -357,12 +357,12 @@ The steps, with the rules behind them:
    A stack whose persistence sits inside another doc, or that ships one unsuffixed `persistence.md`,
    needs none of this and behaves as it always has.
    ⚠ **The neutral backend layer is already written too.** `common/.agent-kit/backend/` (`core.md`,
-   `design-principles.md`, `logging.md`) reaches every
+   `design-principles.md`, `logging.md`, `testing.md`) reaches every
    stack, so a stack's `code-style.md` carries only how *its language* expresses it and the roles it
    defines differently (`reference/adding-backend-rules.md` says what goes where). **The rule `verify.sh`
    enforces, for any stack with a `conventions/backend/code-style.md`:** `code-style.md` names
-   `.agent-kit/backend/core.md`, and each of `.agent-kit/backend/design-principles.md` and
-   `.agent-kit/backend/logging.md` is named at least once by a depth-1 doc of the stack's `conventions/backend/`.
+   `.agent-kit/backend/core.md`, and each of `.agent-kit/backend/design-principles.md`,
+   `.agent-kit/backend/logging.md` and `.agent-kit/backend/testing.md` is named at least once by a depth-1 doc of the stack's `conventions/backend/`.
    Open the doc that holds that topic with its own "Read together with `.agent-kit/backend/<file>`" line, as
    in the skeleton above. The match is a plain substring, so a mention anywhere passes: the point is that
    text relying on the neutral file is not orphaned. A future file added to `common/.agent-kit/backend/`
@@ -480,8 +480,8 @@ lifting them into `common/` would ship one provider's behaviour to every stack. 
 neutral dir for persistence-API names (`hibernate`, `panache`, `@Transactional`, `mongock` …) for the same
 reason it greps `messaging/` for framework names.
 
-`/backend` has a second neutral layer, for **code style, design principles and logging**:
-`.agent-kit/backend/` (`core.md`, `design-principles.md`, `logging.md`), a **core-only**
+`/backend` has a second neutral layer, for **code style, design principles, logging and testing**:
+`.agent-kit/backend/` (`core.md`, `design-principles.md`, `logging.md`, `testing.md`), a **core-only**
 directory (no variants, no `frameworks.*` selector — the precedent is `messaging/`, `dcr/`, `migration/`)
 that `/backend`, `/fullstack`, `/scaffold` and the backend and fullstack reviewers read whole at depth-1,
 so a further concern is a file drop. Its admission rule is **looser** than the frontend core's, which
