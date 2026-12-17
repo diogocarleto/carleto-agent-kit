@@ -6,7 +6,7 @@ description: Plan a new feature collaboratively and produce a Ready-grade .agent
 Read `.agent-kit/backend/testing.md` (the stack-neutral rules, always present) and, if
 `.agent-kit/common/conventions/backend/testing.md` exists, that one too before writing the Test Plan — they
 set the tiers and the meaningful-test bar the plan is judged against; the stack's doc wins where they differ. (A stack with no backend
-conventions does not ship it; that is expected, not an error.)
+conventions does not ship the second; that is expected, not an error.)
 
 (Note: `planning.md` is already loaded via the always-on CLAUDE.md imports — do not re-read it here. Its *process* half is not: see the two companion dirs in the required reads below.)
 
