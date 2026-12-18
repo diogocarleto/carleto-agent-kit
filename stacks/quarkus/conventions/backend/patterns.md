@@ -31,7 +31,7 @@ Bind deployment values through a `@ConfigMapping` interface, one per concern, na
 
 ⚠ **A mapping is registered with the config only where a bean injects it** (or marks it `@Unremovable`). One read by a programmatic lookup alone is not registered, so its missing values do not fail startup.
 
-**Library modules** (`.agent-kit/backend/design-principles.md` → *Library modules*): the key catalogue is `src/main/resources/application.properties`, every line commented, excluded from the jar. A `quarkus.*` default goes in `META-INF/microprofile-config.properties` (ordinal 100, below the app's 250).
+**Library modules** (`.agent-kit/backend/design-principles.md` → *Library modules*): one `src/main/resources/application.properties` — a TEST section of `%test.` keys, then the commented key catalogue — and no `src/test/resources/application.properties`. The pom keeps it out of both jars: `<resources>` excludes it, `<testResources>` adds only that file from `src/main/resources` (so the test-jar duplicates no main resource), the test-jar excludes it. A non-secret default for a key the module doesn't own (a `quarkus.*` cache size) ships in `META-INF/microprofile-config.properties` (ordinal 100, so the app's `application.properties` at 250 overrides it); the reference app lists the same keys commented, naming the module, so an app sees what it can override. Never a secret there.
 
 ## REST Client
 

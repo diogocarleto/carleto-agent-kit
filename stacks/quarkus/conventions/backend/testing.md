@@ -68,7 +68,7 @@ Multi-behaviour operations take `[operation][GerundBehavior][Condition]` (`proce
 - **A request/JSON counterpart runs parallel to its model enum with the same entry names**: rename one side and the pairing is a silent mismatch nothing checks.
 - **Generate ids, never hardcode them** in ad-hoc entities; a template's deterministic ids are the deliberate exception.
 - **Each domain owns an assertion helper** (`OrderAssertUtils`) with field-by-field methods for model↔request and model↔response. Raw `assertEquals` chains drift silently as fields are added.
-- **A library module's test-jar** (`.agent-kit/backend/design-principles.md` → *Library modules*): consumer fixtures in one package, none a CDI bean. ⚠ Exclude the test `application.properties` — its `%test.` keys load in consumers' tests.
+- **A library module's test-jar** (`.agent-kit/backend/design-principles.md` → *Library modules*): consumer fixtures in one package, none a CDI bean. Its test config is the TEST section of the main `application.properties`, which neither jar ships (`patterns.md` → *Configuration*).
 
 ### The booted tiers — `@QuarkusTest`
 
