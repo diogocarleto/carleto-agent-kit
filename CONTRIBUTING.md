@@ -122,7 +122,7 @@ Why each seed file is a seed (default-customizable) rather than fully shared/ove
   `skills/` + `agents/`), not per-stack.
 - **`settings.json` (Claude) + `.codex/rules/default.rules` (Codex) + `.cursor/permissions.json` (Cursor) + `.vscode/settings.json` (VS Code Copilot)** —
   the **default agent permissions** the kit needs in a consumer (build/git/read tools — `mvn`, `npm`,
-  `jshell`, `mongosh`, the `/ui-detect` runner, … — plus the opt-in peer-dispatch verbs). All four are pre-filled per-repo permission files,
+  `jshell`, `mongosh`, the `/ui-detect` runner, the `/session-port` reader, … — plus the opt-in peer-dispatch verbs). All four are pre-filled per-repo permission files,
   **seeded if absent, refreshed while untouched, replaced by `--reset-defaults`**. Claude reads `settings.json` natively; Codex
   reads `.codex/rules/*.rules` (execpolicy `prefix_rule`) and the project's own `.codex/config.toml`
   (which also carries the kit's instructions — see *Why each seed is a seed* below) **when the project is trusted** in
@@ -559,7 +559,8 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
 - ⚠ **No mechanism only one harness can run.** The four permission files (`.claude/settings.json` ·
   `.codex/rules/default.rules` · `.cursor/permissions.json` · `.vscode/settings.json`) are four
   implementations of **one** policy — parity, not a precedent for harness-specific machinery.
-  Enforcement only one harness has is enforced once and prose three times, which is worse than prose
+  `verify.sh`'s `skill_scripts_are_granted` holds that parity for every `node` script a kit skill runs:
+  a script granted in fewer than four seeds fails the gate. Enforcement only one harness has is enforced once and prose three times, which is worse than prose
   everywhere because it hides the gap. Before proposing a gate, name what the other three do; no
   answer for all four and it stays prose — or the rule is the thing to reconsider. (Rejected on
   exactly this: a Claude `PreToolUse` hook for `shell-hygiene.md`'s leading-token rule, whose real
@@ -711,10 +712,10 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
   `.user-kit*` paths.)
 
   ⚠ **The parity gate compares cited convention dirs, never prose** — two mirrors can name the same docs
-  and still say different things. `peer-dispatch` is the live case: `common/.claude/skills/peer-dispatch/`
-  and `common/.codex/skills/peer-dispatch/` (likewise any add-on skill an overlay keeps in its own `addons/<name>/`) are **hand-mirrored, not generated**, each written from its own
-  orchestrator's seat, so copying one over the other would clobber deliberate differences (different
-  verbs, different perspective). Editing one means editing the other **by hand**. Nothing catches a
+  and still say different things. `peer-dispatch` and `session-port` are the live cases: their
+  `common/.claude/skills/` and `common/.codex/skills/` mirrors (likewise any add-on skill an overlay keeps in its own `addons/<name>/`) are **hand-mirrored, not generated**, each written from its own
+  harness's seat, so copying one over the other would clobber deliberate differences (different
+  verbs, different file tools, different perspective). Editing one means editing the other **by hand**. Nothing catches a
   one-sided prose edit — this line is the only reminder.
 - **A seed is only project-owned once edited.** `install.sh` proves that by byte-equality — against the
   kit version stamped in `.synced-from`, and against the previous stack's `context/` on a switch. Never
@@ -784,8 +785,9 @@ in a review, which is exactly why it hides there.
 ```
 
 `verify.sh` is the gate: it installs each stack, checks all four Tier-0 surfaces exist, that Claude's
-`@import` chain resolves, that the Claude/Codex skill sets match, that a stack-shipped module seeds by
-declared name and never over a project-authored one, and — for `generic` — that no
+`@import` chain resolves, that the Claude/Codex skill sets match, that every `node` script a skill runs is
+granted in all four permission seeds, that a stack-shipped module seeds by declared name and never over a
+project-authored one, and — for `generic` — that no
 framework build-tool instruction leaked into a stack-blind file. The `generic` stack has no JVM project
 to install into, so `verify.sh` **synthesizes** Go / Python / Node / docs-only fixture repos; that is the
 only way it gets exercised at all. `--overlay <repo>` is for your own overlay, not for contributing to the

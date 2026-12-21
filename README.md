@@ -199,6 +199,9 @@ to a declared value needs a second step from you.
 - **`.synced-from` gains `stack_source:` and `stack_version:`.** A stamp from before them never matches the
   skip guard, so the first reinstall after this change always runs. No action: untouched seeds are still
   proven against the kit's history.
+- **`/session-port` needs one new permission grant.** An untouched permission seed gets it on reinstall. A
+  seed you edited keeps your copy, so add the kit's line for `node .agent-kit/sessions/sessions.mjs` to
+  each one you edited, in that file's own form, or `/session-port` prompts on every run.
 
 ## How it works
 
