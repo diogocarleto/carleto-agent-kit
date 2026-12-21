@@ -24,7 +24,7 @@ Three small edits across three files is still cross-file → dispatch.
 
 ### Step 2 — pick the tier
 
-Models listed per cell are Claude / Codex equivalents — pick the one matching the CLI you're running in.
+Models listed per cell are Claude / Codex / Antigravity equivalents — pick the one matching the CLI you're running in.
 For local models served by LM Studio, keep the harness tier (`codex --oss --local-provider lmstudio`)
 and choose the nearest local model by capability/context length; do not create a separate docs surface.
 A local model is not only a model *behind* a harness — it can also be the **orchestrator** or a **peer**
@@ -35,15 +35,18 @@ Currently available Codex models are the **`gpt-6`** family, addressed **by suff
 `-luna`) and the `gpt-5.5`/`gpt-5.4`/`gpt-5.4-mini` fallbacks still resolve; pricing and a tier-remap trap
 between the two families are in `.agent-kit/costs/model-rates.md` → OpenAI (Codex).
 
-| Sub-task profile                                                | Model (Claude, Codex)                    |
+| Sub-task profile                                                | Model (Claude, Codex, Antigravity)       |
 |-----------------------------------------------------------------|------------------------------------------|
-| Single-symbol lookup, file enumeration, mechanical grep         | `haiku`, `gpt-6-luna`                    |
-| Running tests/builds and parsing output                         | `haiku`, `gpt-6-luna`                    |
-| Single-file read-and-summarize (narrow question)                | `haiku`, `gpt-6-luna`                    |
-| Multi-file pattern scan, "where does X cross boundaries"        | `sonnet`, `gpt-6-sol`                    |
-| Convention / layer-rule audit on a phase's diff                 | `sonnet`, `gpt-6-sol`                    |
-| Cross-file refactor planning, dependency analysis               | `sonnet`, `gpt-6-sol`                    |
-| Architectural review spanning >5 files or multiple modules      | `opus`, `gpt-6-astra`                    |
+| Single-symbol lookup, file enumeration, mechanical grep         | `haiku`, `gpt-6-luna`, `flash_lite`      |
+| Running tests/builds and parsing output                         | `haiku`, `gpt-6-luna`, `flash_lite`      |
+| Single-file read-and-summarize (narrow question)                | `haiku`, `gpt-6-luna`, `flash_lite`      |
+| Multi-file pattern scan, "where does X cross boundaries"        | `sonnet`, `gpt-6-sol`, `flash`           |
+| Convention / layer-rule audit on a phase's diff                 | `sonnet`, `gpt-6-sol`, `flash`           |
+| Cross-file refactor planning, dependency analysis               | `sonnet`, `gpt-6-sol`, `flash`           |
+| Architectural review spanning >5 files or multiple modules      | `opus`, `gpt-6-astra`, `pro`             |
+
+In Antigravity a tier applies through a custom agent's `model` field: `invoke_subagent` takes no model, and
+`--effort` is per CLI session. Antigravity resolves each name to its current model.
 
 Default to the cheapest tier that fits. The skill (`/backend`, `/frontend`, etc.) tells you the *domain*; this table tells you the *cost tier*. **Availability varies by plan/auth**; if a model in this table is unavailable, substitute the nearest available one in the same tier, or drop `-m` to fall back to the harness's configured default — see `/peer-dispatch` → freshness fallback. This table is the **single** tier→model map: `/peer-dispatch` does not repeat it. What a tier *costs* lives in
 `.agent-kit/costs/model-rates.md` — on-demand, never imported here. It ships with every install.

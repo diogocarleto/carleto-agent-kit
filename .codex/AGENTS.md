@@ -1,7 +1,7 @@
 # carleto-agent-kit — Codex / Cursor / VS Code entrypoint
 
 You are editing the **kit itself** — the source/catalog that distributes the shared agent layer
-(Claude Code + Codex CLI + Cursor + VS Code Copilot) into other projects.
+(Claude Code + Codex CLI + Cursor + VS Code Copilot + Antigravity) into other projects.
 
 ⚠ **This repo does not install the kit into itself.** No stack's conventions apply here — it is markdown
 and shell, so there is no installed `.agent-kit/` and no `/backend`-style layer to load. What the kit

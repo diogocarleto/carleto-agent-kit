@@ -1,7 +1,7 @@
 # carleto-agent-kit
 
-One agent layer for **Claude Code, Codex CLI, Cursor and VS Code Copilot**, installed into your project
-from a single source. Every harness gets the same skills, code reviewers and working rules, and the
+One agent layer for **Claude Code, Codex CLI, Cursor, VS Code Copilot and Antigravity**, installed into your
+project from a single source. Every harness gets the same skills, code reviewers and working rules, and the
 conventions of your tech stack load only when a task needs them.
 
 You clone this repo and run `./install.sh <stack> <your-project>` from the clone. The project receives a
@@ -21,7 +21,7 @@ cd carleto-agent-kit
 
 | Term | Means |
 |---|---|
-| **Harness** | An agent tool the kit installs into: Claude Code, Codex CLI, Cursor (now the Grok Build app), VS Code Copilot. |
+| **Harness** | An agent tool the kit installs into: Claude Code, Codex CLI, Cursor (now the Grok Build app), VS Code Copilot, Antigravity. |
 | **Stack** | One directory under `stacks/` of convention docs for a tech stack, declared by its `stack.yml`. An install is `common/` plus exactly one stack. |
 | **Stacks root** | A directory holding stacks as `<dir>/<stack>/stack.yml`. The kit's `stacks/` is one; `--stacks <dir>` adds yours. |
 | **Seed** | A file the kit copies into your project once and you may then edit: permissions, the Claude entrypoint, `context/`. Refreshed only while untouched. |
@@ -32,9 +32,9 @@ cd carleto-agent-kit
 
 ## What differs
 
-### One source, four harnesses
+### One source, five harnesses
 
-The four tools read different files. The kit writes each its own from one source, and keeps the Claude and
+The five tools read different files. The kit writes each its own from one source, and keeps the Claude and
 Codex skills naming the same convention files:
 
 | Harness | Skills | Always-on instructions | Code reviewers |
@@ -43,6 +43,7 @@ Codex skills naming the same convention files:
 | Codex CLI | `.codex/skills/` | generated, as `developer_instructions` in `.codex/config.toml` | generated `.codex/agents/code-reviewer.md`, plus `test-runner.md` |
 | Cursor | discovers `.claude/skills/` and `.codex/skills/` | generated `.cursor/rules/agent-kit.mdc` | none: Cursor discovers skills, not subagents |
 | VS Code Copilot | discovers `.claude/skills/` | generated `.github/copilot-instructions.md` | reads `.claude/agents/` |
+| Antigravity | `.agents/skills.json`, which points at `.claude/skills/` | generated `.agents/rules/agent-kit-*.md`, one per standing doc, each an include of the live doc | none yet |
 
 ### Your edits to seeds survive reinstalls
 
@@ -104,8 +105,8 @@ Beyond conventions, every install carries the working process, as skills and sta
   plan to `.agent-kit-local/planning/`; `/feature-execute` walks it phase by phase: dispatch, review, fix,
   test, checkpoint.
 - **Dispatch.** Each task is classified as inline or dispatched, then given the cheapest model tier that fits
-  (Claude and Codex equivalents), at the effort the plan stamps. `/peer-dispatch` is the opt-in way to hand a
-  file-disjoint sub-task to Codex or to a local LM Studio model.
+  (Claude, Codex and Antigravity equivalents), at the effort the plan stamps. `/peer-dispatch` is the opt-in
+  way to hand a file-disjoint sub-task to Codex or to a local LM Studio model.
 - **Shell hygiene.** A short pre-flight for shell commands, so routine ones match the seeded permission
   allowlist instead of prompting.
 - **Terminology.** Keep English technical terms in English when you write another language.
@@ -135,13 +136,17 @@ The skills, by what they load:
 
 ## Install
 
-**You need** `bash`, plus `make` (it builds the Codex, Cursor and Copilot files: without it the install
-finishes, but those files are missing or stale and `code-reviewer.md` is deleted), `python3` (it merges
-`claudeMdExcludes` and the two VS Code keys, and writes Codex's `developer_instructions`; without it the
-first two are printed for you to add by hand, and a trusted Codex project gets no instructions at all) and,
+**You need** `bash`, plus `make` (it builds the Codex, Cursor, Copilot and Antigravity files: without it the
+install finishes, but the Codex, Cursor and Copilot files are missing or stale and `code-reviewer.md` is
+deleted; a first install gives Antigravity no rule files at all, so no standing context, while on later
+installs its rule files stay as last generated and stay correct, because they include the live docs),
+`python3` (it merges `claudeMdExcludes`, the two VS Code keys, the Antigravity skills entry and hook
+group, and writes Codex's `developer_instructions`; without it the merged ones are printed for you to add by
+hand, and a trusted Codex project gets no instructions at all) and,
 to get kit-version stamps and seed refreshes, a `git` checkout of this repo. Installing never uses `node`;
-`/feature-plan`, `/feature-execute`, `/ui-design`, `/ui-detect` and `/session-port` run a script with it,
-and `./verify.sh` skips its plan-lint and session-port checks without it. The target must already exist.
+`/feature-plan`, `/feature-execute`, `/ui-design`, `/ui-detect` and `/session-port` run a script with it, and
+so does Antigravity's permission hook (without `node` the hook fails open, so every command prompts).
+`./verify.sh` skips its plan-lint and session-port checks without it. The target must already exist.
 
 ⚠ **On Windows, run the kit under WSL.** It is `bash` and `make` throughout, which native Windows lacks;
 Git for Windows ships `bash` but neither `make` nor `python3`.
@@ -166,7 +171,7 @@ manifest that declares your database and frontend framework.
 |---|---|
 | `--check` | Dry run: prints every action, writes nothing. |
 | `--force` | Reinstall even if the target is already on this stack and kit version. Typically needed right after you commit a kit change and want to push it out again, since the stamp already matches, or to rebuild kit-owned files you edited in the project. |
-| `--reset-defaults` | ⚠ **Replaces every seed** with the kit's version and deletes `.claude/settings.local.json`. There is no merge and no drift check, so your edits to those files are lost. It prints what it replaces first; add `--check` to preview. Your planning, `structure.yml` and own module memory are never touched. |
+| `--reset-defaults` | ⚠ **Replaces every seed** with the kit's version, then re-adds the merged parts, and deletes `.claude/settings.local.json`. There is no merge and no drift check, so your edits to those files are lost. It prints what it replaces first; add `--check` to preview. Your planning, `structure.yml` and own module memory are never touched. |
 | `--stacks <dir>` | Take a stack from `<dir>/<stack>/stack.yml` as well as the kit's `stacks/`. Repeatable. A stack name found in two roots is refused before anything is written. `--list` shows every root. See [docs/private-overlay.md](docs/private-overlay.md). |
 | `--list` · `--help` | List the stacks · print usage. |
 
@@ -203,6 +208,16 @@ to a declared value needs a second step from you.
   seed you edited keeps your copy, so add the kit's line for `node .agent-kit/sessions/sessions.mjs` to
   each one you edited, in that file's own form, or `/session-port` prompts on every run.
 
+- **Antigravity: new `.agents/` files.** The first reinstall adds `.agents/skills.json`, `hooks.json`,
+  `agent-kit-permissions.json` and the generated `rules/agent-kit-*.md`. An existing `.agents/` of yours is
+  kept: a rule file you wrote under the same name is never overwritten, and your own hook groups and manifest
+  entries stay. Antigravity never reads `CLAUDE.md`, so nothing else changes for a project that does not use it.
+- **Antigravity: trust.** The App shows its Trust dialog for a workspace `hooks.json`, and
+  loads it only once the folder is trusted; the CLI has its own prompt. Rules and skills load without trust,
+  and an untrusted folder only loses the permission hook.
+- **Antigravity: version floor.** App 2.39.0 and CLI 1.5.25 or later. Before that, a hook that fails to run
+  blocks every command instead of being ignored.
+
 ## How it works
 
 ### What a project gets
@@ -216,6 +231,7 @@ your-project/
   .cursor/             permissions.json (seed) · rules/agent-kit.mdc (generated)
   .vscode/             settings.json (seed)
   .github/             copilot-instructions.md (generated)
+  .agents/             skills.json hooks.json agent-kit-permissions.json (seeds) · rules/agent-kit-*.md (generated)
   .synced-from         which stack and kit version this install came from
 ```
 
@@ -226,8 +242,8 @@ Every file the kit ships is one of three kinds, by how install treats it:
 | Nature | Examples | Install does | Owner |
 |---|---|---|---|
 | **Shared** | `.agent-kit/`, `.claude/{skills,agents}`, `.codex/{skills,agents,Makefile}`, the stack's conventions | **overwrites** every install | the kit |
-| **Seed** | `.claude/CLAUDE.md`, `.claude/settings.json`, `.codex/rules/default.rules`, `.codex/config.toml`, `.cursor/permissions.json`, `.vscode/settings.json`, `.agent-kit-local/context/` | copies if absent; **refreshes while untouched**; replaced by `--reset-defaults` | you, once you edit it |
-| **Generated** | `.codex/AGENTS.md`, `.codex/agents/code-reviewer.md`, `.cursor/rules/agent-kit.mdc`, `.github/copilot-instructions.md` | **rebuilds** at the end of every install (`make -C .codex sync-agents` by hand) | the generator |
+| **Seed** | `.claude/CLAUDE.md`, `.claude/settings.json`, `.codex/rules/default.rules`, `.codex/config.toml`, `.cursor/permissions.json`, `.vscode/settings.json`, `.agents/{skills.json,hooks.json,agent-kit-permissions.json}`, `.agent-kit-local/context/` | copies if absent; **refreshes while untouched**; replaced by `--reset-defaults` | you, once you edit it |
+| **Generated** | `.codex/AGENTS.md`, `.codex/agents/code-reviewer.md`, `.cursor/rules/agent-kit.mdc`, `.github/copilot-instructions.md`, `.agents/rules/agent-kit-*.md` | **rebuilds** at the end of every install (`make -C .codex sync-agents` by hand) | the generator |
 
 ⚠ **Shared files are rebuilt, so a local edit there is lost.** An improvement belongs in the kit (or in a
 stack of your own) and comes back on the next install. Put project knowledge in `.agent-kit-local/`.
@@ -258,10 +274,11 @@ middle rows a project freezes on the seeds of whatever version first installed i
 the old stack's architecture prose loading in every session. The proof reads the kit's git history, which is
 why an unversioned kit refreshes nothing.
 
-Four seeds are special:
+Six seeds are special:
 
 - **`.claude/CLAUDE.md`.** If yours already exists it is kept, and install warns when it lacks the kit's
-  imports: Claude then loads none of the standing docs, while the other three harnesses get them inlined.
+  imports: Claude then loads none of the standing docs, while the other four harnesses get them inlined or
+  included.
 - **`.vscode/settings.json`.** Often already yours, so it is kept, but `chat.useClaudeMdFile: false` and
   `chat.useAgentsMdFile: false` are **merged in**; a file with comments is warned about, not rewritten.
 - **`.claude/settings.json`.** Its `claudeMdExcludes` key is generated on every install and ignored by the
@@ -269,6 +286,12 @@ Four seeds are special:
   added to the key are kept; only a complete kit set written for another folder name is replaced. A
   `settings.json` that is not strict JSON (a comment, a trailing comma) is warned about and the entries are
   printed for you to add; the file is never rewritten.
+- **`.agents/skills.json`.** Antigravity's skills manifest. The kit's one entry, `.claude/skills`, is added to
+  a kept file unless an entry already has that path, and your own entries stay. Refused like the two files
+  above when the file has comments.
+- **`.agents/hooks.json`.** Holds the kit's `agent-kit-permissions` hook group beside your own. That group is
+  generated on every install, even into an edited file, keeping only your `enabled` value; every other group
+  is yours. `.agents/agent-kit-permissions.json` is the grants file the hook reads, a plain seed.
 - **`.agent-kit-local/modules/<name>/`.** A stack that ships module memory seeds exactly the names its
   `stack.yml` declares, never the directory: your own module memory and `modules/INDEX.md` sit beside
   them. A stack switch leaves the old stack's module dirs in place: nothing reads them once they are
@@ -283,10 +306,13 @@ every seed. Path by path:
 |---|---|---|
 | `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,agents}` · `.codex/Makefile` · `.codex/sync-codex-config.py` · `.user-kit/` | **wiped and rebuilt**: anything else placed there is erased | same |
 | Skills and `.user-kit/` assets an add-on installer delivered ([docs/private-overlay.md](docs/private-overlay.md)) | **removed** | same |
-| Generated: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` | **regenerated** (needs `make`) | same |
+| Generated: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` | **regenerated** (needs `make`). A same-named `.agents/rules/` file without the generated marker is yours: kept, with a warning | same |
 | Seeds: `.claude/CLAUDE.md` · `.codex/rules/default.rules` · `.cursor/permissions.json` | seeded if absent · **refreshed** if untouched · **kept** if edited | **replaced** |
 | Seed: `.claude/settings.json` | as above, then `claudeMdExcludes` is merged in | **replaced**, then the key is re-added |
 | Seed: `.vscode/settings.json` | as above, and the two `chat.*` keys are merged into an existing file | **replaced** |
+| Seed: `.agents/skills.json` | as above, then the `.claude/skills` entry is added if absent | **replaced**, then the entry is re-added |
+| Seed: `.agents/hooks.json` | kept if present, then the `agent-kit-permissions` group is regenerated, keeping your `enabled` | **replaced**, then the group is re-added |
+| Seed: `.agents/agent-kit-permissions.json` | seeded if absent · **refreshed** if untouched · **kept** if edited | **replaced** |
 | Seed: `.codex/config.toml` | as above for `project_doc_max_bytes = 0`, then `developer_instructions` is merged in between its markers; a value you set outside them is left alone and reported | **replaced**, then the block is re-added |
 | Seeds: `.agent-kit-local/context/{architecture,build-commands}.md` | as above; on a stack switch an untouched seed of the previous stack is replaced | **replaced** |
 | Seeds: `.agent-kit-local/modules/<name>/…`, for each name the stack declares | as above, file by file | **replaced**; a file you added there is kept |
@@ -299,12 +325,12 @@ every seed. Path by path:
 
 | Path | Commit? | Why |
 |---|---|---|
-| Seeds: `.claude/CLAUDE.md` · `.claude/settings.json` · `.codex/rules/` · `.codex/config.toml` · `.cursor/permissions.json` · `.vscode/settings.json` | **Yes** | They are your project's defaults, and a teammate should get your permission edits. An untouched one still follows the kit on reinstall. ⚠ `settings.json`'s generated `claudeMdExcludes` is keyed to the checkout's folder name, so it flips between teammates whose folders differ ([limits](#only-the-kits-instructions-load)). |
+| Seeds: `.claude/CLAUDE.md` · `.claude/settings.json` · `.codex/rules/` · `.codex/config.toml` · `.cursor/permissions.json` · `.vscode/settings.json` · `.agents/{skills.json,hooks.json,agent-kit-permissions.json}` | **Yes** | They are your project's defaults, and a teammate should get your permission edits. An untouched one still follows the kit on reinstall. ⚠ `settings.json`'s generated `claudeMdExcludes` is keyed to the checkout's folder name, so it flips between teammates whose folders differ ([limits](#only-the-kits-instructions-load)). |
 | `.agent-kit-local/`: `context/`, `structure.yml`, `planning/`, module memory | **Yes**, except anything personal to you | It is project knowledge and install never wipes it. |
 | `.agent-kit-local/sessions/` | No | Temporary `/session-port` handoffs, deleted when loaded; the folder's own `.gitignore` keeps them out. |
 | `.synced-from` | **Yes**, with the seeds | It is the baseline an install uses to prove a seed untouched. Without it every seed counts as edited and never refreshes. It holds your local kit path, so it changes on each install. |
 | Shared trees: `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,agents,Makefile,sync-codex-config.py}` | **Your call** | Committed: a teammate or CI gets the layer without running install, and the diff shows what a kit upgrade changed, at the cost of a large diff each time. Ignored: a smaller repo and quiet diffs, but everyone must run install before the agent has its skills. |
-| Generated files: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` | **Your call** | Committed: a teammate without `make` still gets the instructions. Ignored: no diff on every install. |
+| Generated files: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` | **Your call** | Committed: a teammate without `make` still gets the instructions. The Antigravity rules also stay correct when a doc changes, because they only include it. Ignored: no diff on every install. |
 | `.claude/settings.local.json` | No | Personal, and the kit does not use it. |
 
 ⚠ **`.agent-kit-local/` holds two natures.** `context/` and a declared module dir are seeds and are replaced
@@ -349,6 +375,7 @@ This is strict for every install, with no opt-out.
 | Codex | `developer_instructions` from `.codex/config.toml` | a **trusted** project's `project_doc_max_bytes = 0` | untrusted: the root `AGENTS.md` |
 | VS Code | `.github/copilot-instructions.md` | `chat.useClaudeMdFile` and `chat.useAgentsMdFile`, both `false` | `.claude/rules/` files that declare `paths` or a `description`: no setting stops it |
 | Cursor | `.cursor/rules/agent-kit.mdc` | none: an acknowledged gap | root and nested `AGENTS.md` |
+| Antigravity | `.agents/rules/agent-kit-*.md` | none: an acknowledged gap | root and nested `AGENTS.md` and `GEMINI.md`, `.agents/AGENTS.md`, the legacy `.agent/rules/`, and your own `.agents/rules/*.md` |
 
 Install ends with a per-tool report naming only the foreign files that exist, and credits a tool with
 skipping one only once its lever is confirmed in place. Limits:
@@ -372,7 +399,7 @@ Nothing loads eagerly except a short standing chain, and conventions load only w
 
 | Tier | What | When |
 |---|---|---|
-| 0 | the process docs and your `context/` pair | always, on all four harnesses |
+| 0 | the process docs and your `context/` pair | always, on all five harnesses |
 | 1 | convention layers and their companions | on skill invoke, by glob |
 | 2 | the UI toolkit | chosen by task, never globbed |
 | 3 | module memory, planning templates, model prices | only when something references them |

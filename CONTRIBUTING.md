@@ -99,6 +99,17 @@ Claude's `@import` chain, so the Tier-0 standing context would go missing. The f
 generated file is the single always-on source, instead of also double-loading the unexpanded
 `.claude/CLAUDE.md` and the project's own root `AGENTS.md`.
 
+**Antigravity is a fifth harness, and its rules include the docs instead of copying them.** Antigravity
+natively reads `.agents/rules/*.md`, and a rule may include another file with its `@[…]` syntax, which
+Antigravity inlines before the size check. So `sync-antigravity-rules` writes one marked file per `TIER0_DOCS` entry
+(`.agents/rules/agent-kit-<doc>.md`) holding only that include: the docs stay the single copy, and a rule
+file stays correct even when `make` cannot run again. One file per doc, not one with every include, because
+Antigravity cuts a rule past 24,000 bytes; the generator warns, and never fails, on a doc over that. Skills
+need no file of theirs: the seeded `.agents/skills.json` points Antigravity at `.claude/skills/`, so nothing
+is copied into `.agents/skills/`, which Codex also reads and would load a second time. It reads no
+`CLAUDE.md`, and nothing turns off a project's own `AGENTS.md` or `GEMINI.md` (the install report says so).
+Its reviewers are the one thing it lacks for now.
+
 The consumer-facing half of this, moved to the [README](README.md) where a newcomer needs it, holds the
 generated files and the `.github/copilot-instructions.md` backup
 ([The three delivery natures](README.md#the-three-delivery-natures)), the seed-refresh table and its
@@ -120,9 +131,9 @@ Why each seed file is a seed (default-customizable) rather than fully shared/ove
 - **`CLAUDE.md`** — the Claude entrypoint; a project may add project notes. *Kit-standard* (same skeleton
   for every stack), so it lives in `common/.claude/` (seeded, not swept into the overlay that overwrites
   `skills/` + `agents/`), not per-stack.
-- **`settings.json` (Claude) + `.codex/rules/default.rules` (Codex) + `.cursor/permissions.json` (Cursor) + `.vscode/settings.json` (VS Code Copilot)** —
+- **`settings.json` (Claude) + `.codex/rules/default.rules` (Codex) + `.cursor/permissions.json` (Cursor) + `.vscode/settings.json` (VS Code Copilot) + `.agents/agent-kit-permissions.json` (Antigravity)** —
   the **default agent permissions** the kit needs in a consumer (build/git/read tools — `mvn`, `npm`,
-  `jshell`, `mongosh`, the `/ui-detect` runner, the `/session-port` reader, … — plus the opt-in peer-dispatch verbs). All four are pre-filled per-repo permission files,
+  `jshell`, `mongosh`, the `/ui-detect` runner, the `/session-port` reader, … — plus the opt-in peer-dispatch verbs). All five are pre-filled per-repo permission files,
   **seeded if absent, refreshed while untouched, replaced by `--reset-defaults`**. Claude reads `settings.json` natively; Codex
   reads `.codex/rules/*.rules` (execpolicy `prefix_rule`) and the project's own `.codex/config.toml`
   (which also carries the kit's instructions — see *Why each seed is a seed* below) **when the project is trusted** in
@@ -132,7 +143,7 @@ Why each seed file is a seed (default-customizable) rather than fully shared/ove
   A project may add its own grants; `settings.local.json` is **not used** and is
   deleted on `--reset-defaults`. These are the platform *applications*; the harness-agnostic *policy*
   (what's granted & why, the trust gate, what to never allowlist, what stays project-specific) lives in
-  the on-demand `process/reference/allowed-commands.md`. ⚠ Unlike the other three, a consumer often already has a
+  the on-demand `process/reference/allowed-commands.md`. ⚠ Unlike the Claude, Codex and Cursor files, a consumer often already has a
   project `.vscode/settings.json`; the kit only seeds it **when absent**, so pre-existing editor settings
   are preserved (but `--reset-defaults` replaces it outright). **Two keys are the exception**:
   `chat.useClaudeMdFile: false` and `chat.useAgentsMdFile: false` are **merged into** a pre-existing
@@ -142,6 +153,20 @@ Why each seed file is a seed (default-customizable) rather than fully shared/ove
   consumers most likely to need them. Nothing else in the file is touched, an existing value for either
   key is left alone, and a file carrying comments is warned about rather than rewritten (a JSON
   round-trip would eat the comments).
+  ⚠ **Antigravity's grants have no native file, so a hook applies them.** `.agents/agent-kit-permissions.json`
+  holds `command(<prefix>)` entries, one per Claude `Bash` grant plus `claude -p`, and the seeded
+  `.agents/hooks.json` runs the shared `.agent-kit/antigravity/approve.mjs` over them before every
+  `run_command`. It approves only a command whose every segment starts with a granted prefix, and gives
+  anything it cannot read statically (substitution, redirection, a newline) the normal prompt. It is the
+  same one policy as the other four, applied by the one lever Antigravity gives a project, and it runs only
+  in a trusted folder.
+- **`.agents/skills.json` and `.agents/hooks.json`** — two seeds with a part the kit merges in, the way
+  `claudeMdExcludes` is. `skills.json` gains the one `.claude/skills` entry unless an entry already has that
+  path, and your own entries stay. `hooks.json` holds the `agent-kit-permissions` group, which is
+  **generated**: rewritten on every install, even into an edited file, keeping only the project's `enabled`
+  value, while every other group is the project's. Both go through the one JSON-merge helper in `install.sh`
+  that also merges the VS Code keys, so a file with comments is warned about and never rewritten.
+  `--reset-defaults` replaces them, then re-adds the merged part.
 - **`claudeMdExcludes`** (also in `.claude/settings.json`) — Claude's own exclude lever, a **generated**
   key beside the permissions above. Full mechanics and the per-tool picture:
   *[Only the kit's instructions load](README.md#only-the-kits-instructions-load)*. It lives in
@@ -514,7 +539,7 @@ of truth for everything below.
 
 ### A consumer's agent layer comes from the kit — nothing there is authored locally
 
-Every file install puts under `.claude/`, `.codex/`, `.cursor/`, `.vscode/`, `.github/` and `.agent-kit/`
+Every file install puts under `.claude/`, `.codex/`, `.cursor/`, `.vscode/`, `.github/`, `.agents/` and `.agent-kit/`
 is copied from `common/` or `stacks/<s>/`, or generated in-target by `common/.codex/Makefile` — which
 install also copies from `common/`. An add-on installer can add its own lane on top. The
 Shared/Seed/Generated natures describe how install treats each on a *re-run*, not where it came from.
@@ -523,9 +548,9 @@ Shared/Seed/Generated natures describe how install treats each on a *re-run*, no
 |---|---|---|
 | `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,Makefile,sync-codex-config.py}` | `overlay` / `cp` from `common/` | Shared — wiped and rebuilt |
 | `.codex/agents/test-runner.md` | `overlay` from `common/.codex/agents/` | Shared |
-| `.claude/CLAUDE.md` · `.claude/settings.json` · `.codex/rules/default.rules` · `.codex/config.toml` · `.cursor/permissions.json` · `.vscode/settings.json` | `seed_once` from `common/` | Seed — kept once edited |
+| `.claude/CLAUDE.md` · `.claude/settings.json` · `.codex/rules/default.rules` · `.codex/config.toml` · `.cursor/permissions.json` · `.vscode/settings.json` · `.agents/{skills.json,hooks.json,agent-kit-permissions.json}` | `seed_once` from `common/`; the merged `skills.json` entry and `hooks.json` group are added after | Seed — kept once edited |
 | `.agent-kit/common/conventions/` · `.agent-kit-local/context/` · `.agent-kit-local/modules/<declared>/` | from `stacks/<s>/` | Shared · Seed · Seed |
-| `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` | generated by `common/.codex/Makefile` | Generated — never hand-edited |
+| `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` | generated by `common/.codex/Makefile` | Generated — never hand-edited |
 
 ⚠ **`.codex/agents/` holds two natures** — `test-runner.md` is shipped from
 `common/`, `code-reviewer.md` is generated beside it. Install wipes the whole directory and then refills
@@ -534,35 +559,44 @@ both, so neither survives on its own.
 ⚠ **This repo is the exception, and it is the most confusing thing here.** `.claude/` and `.codex/` exist
 at this root too, with the *same filenames* — and **none of it came from `common/`**. Each holds exactly
 one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and nothing else; `.cursor/`,
-`.vscode/` and `.agent-kit/` do not exist here at all. So when working here:
+`.vscode/`, `.agents/` and `.agent-kit/` do not exist here at all. So when working here:
 
 - **A `.agent-kit/…` path inside any shipped doc means `common/.agent-kit/…`.** There is no flattened
   copy. `.agent-kit-local/` is the one path that is real here — it holds the kit's own planning area (today, the doc watchlist).
-- **`.claude/skills`, `.claude/agents`, `.codex/skills`, `.codex/agents` must never appear.** Their
+- **`.claude/skills`, `.claude/agents`, `.codex/skills`, `.codex/agents` and `.agents/skills.json` must never appear,
+  nor any `.agents/rules/agent-kit-*.md`.** Their
   existence means someone ran `install.sh` here, which is what `verify.sh`'s `root_stays_uninstalled`
   gate refuses. Recover from git rather than re-running anything.
 - **Codex never auto-loads this repo's `.codex/AGENTS.md`** (it reads only root-to-cwd `AGENTS.md`), so
   read it by hand or via `/peer-dispatch`.
 
 - ⚠ **Never hand-edit generated files** (`.codex/AGENTS.md`, `.cursor/rules/agent-kit.mdc`,
-  `.github/copilot-instructions.md`, `.codex/agents/code-reviewer.md` **in a consumer**). They are built
+  `.github/copilot-instructions.md`, `.agents/rules/agent-kit-*.md`, `.codex/agents/code-reviewer.md` **in a consumer**). They are built
   in each consumer, which chooses whether to track them. To change them, edit the
   `common/.codex/Makefile` `printf`/glob, or the topic docs it concatenates. ⚠ Not to be confused with
   *this* repo's own `.codex/AGENTS.md`, which is hand-written and tracked.
-- **Four harnesses, two natures.** Claude (`CLAUDE.md`, `@import` seed) loads Tier-0 by reference;
-  Codex (`developer_instructions` in a trusted project's `.codex/config.toml`, generated with the same
+- **Five harnesses, three ways to load Tier-0.** Claude (`CLAUDE.md`, `@import` seed) loads Tier-0 by reference, and
+  Antigravity (`.agents/rules/agent-kit-*.md`, generated) by include: each rule file is one include line
+  pointing at the live doc. Codex (`developer_instructions` in a trusted project's `.codex/config.toml`,
+  generated with the same
   body as `.codex/AGENTS.md` — Codex never reads that file itself), Cursor (`.cursor/rules/agent-kit.mdc`),
   and VS Code Copilot (`.github/copilot-instructions.md`) inline it (generated) since none has reliable
   eager imports.
   Skills are shared: Cursor + VS Code auto-discover `.claude/skills`, and VS Code also reads subagents
-  from `.claude/agents`, so no Cursor/VS Code-specific skill or agent files exist.
-- ⚠ **No mechanism only one harness can run.** The four permission files (`.claude/settings.json` ·
-  `.codex/rules/default.rules` · `.cursor/permissions.json` · `.vscode/settings.json`) are four
+  from `.claude/agents`, so no Cursor/VS Code-specific skill or agent files exist. Antigravity gets
+  `.agents/skills.json`, a pointer at `.claude/skills`, and no skill copy: `.agents/skills/` stays empty of
+  kit skills.
+- ⚠ **No mechanism only one harness can run.** The five permission files (`.claude/settings.json` ·
+  `.codex/rules/default.rules` · `.cursor/permissions.json` · `.vscode/settings.json` ·
+  `.agents/agent-kit-permissions.json`) are five
   implementations of **one** policy — parity, not a precedent for harness-specific machinery.
   `verify.sh`'s `skill_scripts_are_granted` holds that parity for every `node` script a kit skill runs:
-  a script granted in fewer than four seeds fails the gate. Enforcement only one harness has is enforced once and prose three times, which is worse than prose
-  everywhere because it hides the gap. Before proposing a gate, name what the other three do; no
-  answer for all four and it stays prose — or the rule is the thing to reconsider. (Rejected on
+  a script granted in fewer than five seeds fails the gate, and `antigravity_grants_mirror_claude` holds the
+  fifth's grants equal to Claude's. A harness's own way of applying that policy (Codex's rules,
+  Antigravity's hook running `approve.mjs`) is parity, not extra enforcement: each reads the same grants.
+  Enforcement only one harness has is enforced once and prose four times, which is worse than prose
+  everywhere because it hides the gap. Before proposing a gate, name what the other four do; no
+  answer for all five and it stays prose — or the rule is the thing to reconsider. (Rejected on
   exactly this: a Claude `PreToolUse` hook for `shell-hygiene.md`'s leading-token rule, whose real
   finding was that the rule is violated in ~45% of this repo's own recorded Bash calls.)
 - **Glob, not enumerate.** Skills/agents/Makefile name a *directory* and read-all. Adding or renaming
@@ -573,7 +607,7 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
 
   | Path | Who loads it | How |
   |---|---|---|
-  | `process/*.md` — planning · agent-dispatch · shell-hygiene · terminology | every session, all four harnesses | Tier-0 — `TIER0_DOCS` in the Makefile + `CLAUDE.md`'s `@import`s |
+  | `process/*.md` — planning · agent-dispatch · shell-hygiene · terminology | every session, all five harnesses | Tier-0 — `TIER0_DOCS` in the Makefile + `CLAUDE.md`'s `@import`s |
   | `process/authoring/` | every skill that writes docs, plans or memory — **and the reviewers** | globbed |
   | `process/review/` | the code reviewers and `test-runner` | globbed |
   | `process/planning/` | `/feature-plan` and `/feature-execute` | globbed |
@@ -594,7 +628,7 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
   tier table, effort, and self-escalation. Everything that only matters *while working a plan* moved into
   the two companions above — that split cut Tier-0 by ~46%.
 
-  ⚠ Depth-1 is **always-on context on four harnesses** — the most expensive place in the kit to be
+  ⚠ Depth-1 is **always-on context on five harnesses** — the most expensive place in the kit to be
   wrong. Put a new doc there only if every session must carry it; anything else goes in a companion
   dir. That is also why `TIER0_DOCS` is enumerated rather than globbed: a glob would sweep a stray
   README into every session. `verify.sh` enforces both ends — everything at depth-1 must be in
@@ -722,8 +756,9 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
   weaken that to "the file exists": a consumer then freezes on its first install's defaults, and a stack
   switch leaves the old framework's always-on prose in place. Never strengthen it to a heuristic either —
   anything short of byte-equality risks eating a real edit.
-- **A seed that lands in a project-owned directory is seeded by NAME, never by sweep.** Only
-  `stacks/<s>/modules/` does this today: it writes into `.agent-kit-local/modules/`, where the project's
+- **A seed that lands in a project-owned directory is seeded by NAME, never by sweep.**
+  `stacks/<s>/modules/` and `.agents/` do this: the kit names its three seed files and its marked
+  `rules/agent-kit-*.md` there, and touches nothing else in the folder. `modules/` writes into `.agent-kit-local/modules/`, where the project's
   own module memory and its `INDEX.md` already live. `stack.yml`'s `modules:` list is the *only* thing
   separating the two natures, which is why install reads it rather than globbing the target. Replace that
   list with a directory sweep and every module a consumer wrote silently becomes a kit default that
@@ -784,9 +819,9 @@ in a review, which is exactly why it hides there.
 ./verify.sh <stack> --overlay <repo>                  # your own overlay's stacks and checks too (combine in any order)
 ```
 
-`verify.sh` is the gate: it installs each stack, checks all four Tier-0 surfaces exist, that Claude's
+`verify.sh` is the gate: it installs each stack, checks all five Tier-0 surfaces exist, that Claude's
 `@import` chain resolves, that the Claude/Codex skill sets match, that every `node` script a skill runs is
-granted in all four permission seeds, that a stack-shipped module seeds by declared name and never over a
+granted in all five permission seeds, that a stack-shipped module seeds by declared name and never over a
 project-authored one, and — for `generic` — that no
 framework build-tool instruction leaked into a stack-blind file. The `generic` stack has no JVM project
 to install into, so `verify.sh` **synthesizes** Go / Python / Node / docs-only fixture repos; that is the

@@ -2,7 +2,7 @@
 # Codex CLI — Agent Context Sync
 # =============================================================================
 #
-# This project shares AI context across four checked-in CLI/IDE surfaces:
+# This project shares AI context across five checked-in CLI/IDE surfaces:
 #   - Claude Code  → reads .claude/CLAUDE.md  (uses native @file imports)
 #   - Codex CLI    → in a TRUSTED project, reads .codex/config.toml's developer_instructions (no
 #                    import support — set to the full concatenated content, same body as
@@ -33,6 +33,11 @@
 #                    false; do not "clean that up".
 #                    (chat.useAgentSkills defaults true and its default locations include
 #                    .claude/skills, so skill auto-discovery above needs no setting.)
+#   - Antigravity  → reads .agents/rules/agent-kit-*.md (trigger: always_on), one file per Tier-0
+#                    doc holding only an @[..](..) include of the live doc, so nothing is copied.
+#                    It reads skills through the seeded .agents/skills.json, which points at
+#                    .claude/skills, and reads no CLAUDE.md. Its permission hook is seeded, not
+#                    generated here (.agents/hooks.json -> .agent-kit/antigravity/approve.mjs).
 #
 # Local models served by LM Studio should run through one of those harnesses
 # (typically Codex with --oss), so they inherit the same .codex/.claude docs.
@@ -46,7 +51,8 @@
 # Targets:
 #   sync-agents              sync-generate + validate-skills — the everyday entry point
 #   sync-generate            regenerates AGENTS.md + .cursor/rules/agent-kit.mdc +
-#                            .github/copilot-instructions.md + code-reviewer.md, WITHOUT the parity
+#                            .github/copilot-instructions.md + .agents/rules/agent-kit-*.md +
+#                            code-reviewer.md, WITHOUT the parity
 #                            lint. What install.sh and any add-on installer call: a lint must not fail an
 #                            install after the kit-owned trees have already been wiped.
 #   validate-skills          only the parity check (no regeneration)
@@ -90,7 +96,7 @@ BACK = ../.agent-kit/backend
 # becomes always-on everywhere but Claude).
 # ⚠ Enumerated, not $(wildcard $(PROC)/*.md), for two reasons: the order is the reading order, and a
 # glob would sweep any file that ever lands in process/ (a README, a stray note) into the always-on
-# context of all four harnesses — the most expensive place in the kit to be wrong.
+# context of all five harnesses — the most expensive place in the kit to be wrong.
 TIER0_DOCS = $(LOCAL)/build-commands.md \
              $(LOCAL)/architecture.md \
              $(PROC)/planning.md \

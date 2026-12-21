@@ -20,6 +20,8 @@ Carry an earlier session, from any of the four kit tools, into this conversation
 **Otherwise, list**
 1. Run `node .agent-kit/sessions/sessions.mjs list`. Show a numbered list: harness, last activity, title, and `(active)` where marked.
 2. Your own Claude Code session is already left out. In Cursor or VS Code, an `active` session of the tool you run in is probably this conversation.
+   In Antigravity, run the script outside the terminal sandbox (`BypassSandbox`): inside it the other tools'
+   session folders are invisible.
 3. Lines `skipped <harness> <file>: <reason>` on stderr mean that tool's transcript format changed. Show them to the user, naming the tool and file, and say its reader needs an update. Never hide them.
 4. The user picks one.
 

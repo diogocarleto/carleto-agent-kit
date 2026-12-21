@@ -1,7 +1,7 @@
 # carleto-agent-kit — Claude entrypoint
 
 You are editing the **kit itself** — the source/catalog that distributes the shared agent layer
-(Claude Code + Codex CLI + Cursor + VS Code Copilot) into other projects.
+(Claude Code + Codex CLI + Cursor + VS Code Copilot + Antigravity) into other projects.
 
 **[`README.md`](../README.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md) together are the source of
 truth** for this project — what it is, the stacks it ships, how to install it, the delivery model, and
