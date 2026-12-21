@@ -809,6 +809,278 @@ function vscodeDrift() {
   }
 }
 
+// ── Antigravity fixtures ─────────────────────────────────────────────────────────────────────
+
+let sqlite = null;
+try {
+  const warn = process.emitWarning;
+  process.emitWarning = () => {};
+  sqlite = await import("node:sqlite");
+  process.emitWarning = warn;
+} catch {}
+if (!sqlite) console.log("antigravity: node:sqlite is missing here, so the SQLite-map cases are skipped (the JSON fallback cases still run)");
+
+const agyReq = (text, extra = "") => `<USER_REQUEST>\n${text}\n</USER_REQUEST>${extra}`;
+const AGY_META = "\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-01T10:00:00-03:00.\n</ADDITIONAL_METADATA>";
+const AGY_SETTING = "\n<USER_SETTINGS_CHANGE>\nINJECTED-SETTING\n</USER_SETTINGS_CHANGE>";
+let agyStep = 0;
+const agyBase = (source, type, extra) => ({ step_index: agyStep++, source, type, status: "DONE", created_at: ts(), ...extra });
+const au = (text, extra) => agyBase("USER_EXPLICIT", "USER_INPUT", { content: agyReq(text, extra) });
+const ap = (content, calls, extra) => agyBase("MODEL", "PLANNER_RESPONSE", { content, tool_calls: calls, ...extra });
+const ag = (content, status = "DONE") => ({ ...agyBase("MODEL", "GENERIC", { content }), status });
+const asys = () => agyBase("SYSTEM", "SYSTEM_MESSAGE", { content: "INJECTED-SYSTEM" });
+const acall = (name, args) => ({ name, args });
+
+const agyDir = (w, app) => path.join(w.home, ".gemini", app);
+function agyTranscript(w, app, id, c) {
+  const logs = path.join(agyDir(w, app), "brain", id, ".system_generated", "logs");
+  const text = c.raw ?? c.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  const file = path.join(logs, c.only === "transcript" ? "transcript.jsonl" : "transcript_full.jsonl");
+  writeFile(file, text);
+  setAge(file, c.age ?? 3600);
+}
+// Conversations in one app-data folder: { id, folder, records | raw, title, depth, parent, age, only }.
+// "db" writes the SQLite map; "json" writes cache/last_conversations.json, the latest conversation per folder.
+function agyPlace(w, convs, { mode = "db", app = "antigravity-cli" } = {}) {
+  for (const c of convs) agyTranscript(w, app, c.id, c);
+  if (mode === "json") {
+    const map = {};
+    for (const c of convs) if (!c.depth) map[c.folder] = c.id;
+    writeFile(path.join(agyDir(w, app), "cache", "last_conversations.json"), JSON.stringify(map));
+    return;
+  }
+  fs.mkdirSync(agyDir(w, app), { recursive: true });
+  const db = new sqlite.DatabaseSync(path.join(agyDir(w, app), "conversation_summaries.db"));
+  db.exec(
+    "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT '', workspace_uris text NOT NULL, " +
+      "nesting_depth integer NOT NULL DEFAULT 0, parent_conversation_id text NOT NULL DEFAULT '')"
+  );
+  const ins = db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)");
+  for (const c of convs) {
+    const uris = [...(c.also ?? []), c.folder].map((f) => pathToFileURL(f).href);
+    ins.run(c.id, c.title ?? "", JSON.stringify(uris), c.depth ?? 0, c.parent ?? "");
+  }
+  db.close();
+}
+const agyIds = (r) => json(r).map((x) => x.id).join();
+const agyNote = /^note antigravity: [^\n]*listing only the latest conversation per folder\n$/;
+
+function antigravityList() {
+  const simple = (text) => [au(text, AGY_META), ap("ok")];
+  if (sqlite) {
+    const w = world();
+    const p = w.proj;
+    agyPlace(w, [
+      { id: "a1", folder: p, records: simple("First A1"), title: "Custom title", age: 3600 },
+      { id: "a2", folder: path.join(p, "pkg"), records: simple("In a subfolder"), age: 7200 },
+      { id: "a3", folder: path.join(p, "pkg", "a", "b", "c"), records: simple("Deep down"), age: 9000 },
+      { id: "sub", folder: p, records: simple("Subagent task"), depth: 1, parent: "a1", age: 30 },
+      { id: "lab1", folder: w.lab, records: simple("Sibling project"), age: 30 },
+      { id: "oth", folder: w.other, records: simple("Another project"), age: 30 },
+      { id: "multi", folder: p, also: [w.other], records: simple("Two folders"), age: 8000 },
+      { id: "empty", folder: p, raw: "", age: 30 },
+      { id: "oneline", folder: p, raw: '{"step_index":0,"sou', age: 30 },
+      { id: "noinput", folder: p, records: [ap("hello")], age: 30 },
+      { id: "blankreq", folder: p, records: [au("   ")], age: 30 },
+      { id: "plain", folder: p, records: simple("Only the older transcript"), only: "transcript", age: 4000 },
+    ]);
+    // a second app-data folder is read the same way
+    agyPlace(w, [{ id: "i1", folder: p, records: simple("From the IDE"), age: 5400 }], { app: "antigravity-ide" });
+    const before = snapshot(path.join(w.home, ".gemini"));
+    const r = run(w, ["list", "--json"]);
+    check(r.code === 0 && r.err === "", `antigravity list: exit ${r.code}, stderr "${r.err}"`);
+    check(agyIds(r) === "a1,plain,i1,a2,multi,a3", `antigravity list: ids ${agyIds(r)}`);
+    const rows = json(r);
+    check(rows.every((x) => x.harness === "antigravity"), "antigravity list: harness");
+    check(rows[0].title === "Custom title" && rows[0].firstPrompt === "First A1", `antigravity list: the summary title wins, got "${rows[0].title}"`);
+    check(rows.find((x) => x.id === "a2")?.title === "In a subfolder", "antigravity list: no title → the first prompt");
+    check(!rows.some((x) => x.id === "sub"), "antigravity list: a subagent row is left out");
+    check(snapshot(path.join(w.home, ".gemini")) === before, "antigravity list: wrote into the app data");
+    check(json(run(w, ["list", "--json"], { cwd: path.join(p, "pkg") })).length === 6, "antigravity list: from a subfolder");
+
+    const s = world();
+    agyPlace(s, [
+      { id: "labonly", folder: s.lab, records: simple("Lab session") },
+      { id: "projonly", folder: s.proj, records: simple("Proj session") },
+      { id: "prefix", folder: s.proj + "-extra", records: simple("Prefix only") },
+    ]);
+    check(agyIds(run(s, ["list", "--json"], { cwd: s.lab })) === "labonly", "antigravity list: proj-lab is not proj");
+    check(agyIds(run(s, ["list", "--json"])) === "projonly", "antigravity list: proj is not proj-lab");
+  }
+
+  // the JSON fallback: the latest conversation per folder, and one note
+  const j = world();
+  const jp = j.proj;
+  const simpleJ = (t) => [au(t), ap("ok")];
+  const convs = [
+    { id: "j1", folder: jp, records: simpleJ("Latest in proj"), age: 3600 },
+    { id: "j2", folder: path.join(jp, "pkg"), records: simpleJ("Latest in pkg"), age: 7200 },
+    { id: "jl", folder: j.lab, records: simpleJ("Sibling"), age: 30 },
+    { id: "jo", folder: j.other, records: simpleJ("Elsewhere"), age: 30 },
+    { id: "jx", folder: jp + "-extra", records: simpleJ("Prefix only"), age: 30 },
+  ];
+  agyPlace(j, convs, { mode: "json" });
+  let r = run(j, ["list", "--json"]);
+  check(r.code === 0 && agyIds(r) === "j1,j2", `antigravity fallback: ids ${agyIds(r)} — ${r.err}`);
+  check(agyNote.test(r.err) && r.err.split("\n").filter((l) => l.startsWith("note antigravity")).length === 1, `antigravity fallback: one note, got "${r.err}"`);
+  check(agyIds(run(j, ["list", "--json"], { cwd: j.lab })) === "jl", "antigravity fallback: proj-lab is not proj");
+  r = run(j, ["list"]);
+  check(r.code === 0 && /^antigravity {2}j1 /.test(r.out), "antigravity fallback: plain list");
+  // no app data at all: silent
+  r = run(world(), ["list", "--json"]);
+  check(r.code === 0 && r.err === "" && r.out.trim() === "[]", `antigravity: no app data → silent, got "${r.err}"`);
+
+  // a Node without node:sqlite, and a DB that cannot be read, both fall back
+  if (sqlite) {
+    const f = world();
+    agyPlace(f, [
+      { id: "old", folder: f.proj, records: simpleJ("Older"), age: 7200 },
+      { id: "new", folder: f.proj, records: simpleJ("Newer"), age: 3600 },
+    ]);
+    const jsonOnly = path.join(agyDir(f, "antigravity-cli"), "cache", "last_conversations.json");
+    writeFile(jsonOnly, JSON.stringify({ [f.proj]: "new" }));
+    check(agyIds(run(f, ["list", "--json"])) === "new,old", "antigravity: the SQLite map lists both conversations");
+    r = run(f, ["list", "--json"], { env: { AGENT_KIT_NO_NODE_SQLITE: "1" } });
+    check(agyIds(r) === "new" && /^note antigravity: node:sqlite unavailable — listing only the latest conversation per folder\n$/.test(r.err), `antigravity: forced fallback — ${agyIds(r)} / "${r.err}"`);
+    writeFile(path.join(agyDir(f, "antigravity-cli"), "conversation_summaries.db"), "not a database");
+    r = run(f, ["list", "--json"]);
+    check(agyIds(r) === "new" && /^note antigravity: conversation_summaries\.db unreadable [^\n]*latest conversation per folder\nskipped antigravity \S*conversation_summaries\.db: /.test(r.err), `antigravity: an unreadable DB falls back and is reported — ${agyIds(r)} / "${r.err}"`);
+  }
+}
+
+function antigravityDigest() {
+  const w = world();
+  const p = w.proj;
+  const abs = (f) => path.join(p, f);
+  const dg = [
+    au("First prompt", AGY_META + AGY_SETTING),
+    ap("Looking around.", [
+      acall("run_command", { CommandLine: "ls -la\nsecond line", WaitMsBeforeAsync: 100 }),
+      acall("read_file", { Path: abs("src/a.txt") }),
+      acall("write_file", { Path: abs("src/b.txt"), Content: "HIDDEN-CONTENT", Overwrite: true }),
+      acall("edit_file", { Path: path.join(w.other, "z.txt"), Target: "HIDDEN-A", Replacement: "HIDDEN-B" }),
+      acall("replace_file_content", { TargetFile: abs("src/old.txt") }),
+      acall("send_message", { Message: "hi", Recipient: "x" }),
+    ], { thinking: "HIDDEN-THOUGHT" }),
+    ag("out1\nout2"),
+    ag("boom", "ERROR"),
+    asys(),
+    au("Second prompt"),
+    ap("Done."),
+  ];
+  const lines = dg.map((r) => JSON.stringify(r));
+  lines.splice(3, 0, "{ not json");
+  const convs = [
+    { id: "dg", folder: p, raw: lines.join("\n") + '\n{"step_index":99,"sou', age: 3600 },
+    { id: "calm", folder: path.join(p, "calm"), records: [au("Hello"), ap("Done.")] },
+    { id: "userlast", folder: path.join(p, "userlast"), records: [au("Hello"), ap("Working"), au("Another one")] },
+    { id: "toolend", folder: path.join(p, "toolend"), records: [au("Hello"), ap("", [acall("run_command", { CommandLine: "x" })])] },
+    { id: "errend", folder: path.join(p, "errend"), records: [au("Hello"), { ...ap("Working"), status: "ERROR" }] },
+    { id: "denied", folder: path.join(p, "denied"), records: [au("Hello"), ap("", [acall("write_file", { Path: abs("src/x.txt"), Content: "c" })]), ag("refused", "ERROR"),
+      ap("", [acall("write_file", { Path: abs("src/y.txt"), Content: "c" }), acall("edit_file", { Path: abs("src/z.txt"), Target: "a", Replacement: "b" })]), ag("ok"), ag("no", "ERROR"), ap("done")] },
+    { id: "plainargs", folder: path.join(p, "plainargs"), only: "transcript", records: [au("Hello"), ap("", [{ name: "write_file", args: JSON.stringify({ Path: abs("src/s.txt") }) }]), ap("ok")] },
+  ];
+  const mode = sqlite ? "db" : "json";
+  if (sqlite) convs.push(
+    { id: "k1", folder: p, records: [au("Child one")], depth: 1, parent: "dg" },
+    { id: "k2", folder: p, records: [au("Child two")], depth: 1, parent: "dg" },
+  );
+  agyPlace(w, convs, { mode });
+  const r = run(w, ["digest", "antigravity", "dg"]);
+  check(r.code === 0, `antigravity digest: exit ${r.code} — ${r.err}`);
+  const out = r.out;
+  const s = sections(out);
+  check(out.startsWith("# Digest — antigravity session dg\n"), "antigravity digest: title line");
+  check(out.split("\n")[1].startsWith(`Folder: ${p} · Branch: unknown · Started: 2026-12-01T10:`) && / Ended mid-turn: no$/.test(out.split("\n")[1]),
+    `antigravity digest: header line\n${out.split("\n")[1]}`);
+  check(s["First prompts"] === "1. First prompt\n2. Second prompt", `antigravity digest: first prompts\n${s["First prompts"]}`);
+  check(!/INJECTED-|HIDDEN-|ADDITIONAL_METADATA|USER_REQUEST/.test(out), "antigravity digest: injected, reasoning or tool content leaked");
+  const turns = s["Latest turns"].split("\n");
+  for (const want of ["- **assistant**: Looking around.", "- **tool**: run_command: ls -la", `- **tool**: read_file: ${abs("src/a.txt")}`,
+    `- **tool**: write_file: ${abs("src/b.txt")}`, '- **tool**: send_message: {"Message":"hi","Recipient":"x"}',
+    "- **output**: out1", "- **error**: boom", "- **assistant**: Done."]) {
+    check(turns.includes(want), `antigravity digest: line "${want}"\n${s["Latest turns"]}`);
+  }
+  check(!s["Latest turns"].includes("second line"), "antigravity digest: a command target is its first line");
+  check(s["Files touched"] === ["- src/b.txt", `- ${path.join(w.other, "z.txt")}`, "- src/old.txt"].join("\n"), `antigravity digest: files\n${s["Files touched"]}`);
+  const d = droppedOf(out);
+  check(d.reasoning === 1 && d.injected === 3 && d.malformed === 1 && d["partial-last-line"] === 1 && (d.subagent ?? 0) === (sqlite ? 2 : 0),
+    `antigravity digest: dropped ${JSON.stringify(d)}`);
+  const mid = (id) => /Ended mid-turn: (yes|no)\n/.exec(run(w, ["digest", "antigravity", id], { cwd: p }).out)?.[1];
+  check(mid("calm") === "no", "antigravity digest: assistant text last → not mid-turn");
+  check(mid("userlast") === "yes", "antigravity digest: a prompt last → mid-turn");
+  check(mid("toolend") === "yes", "antigravity digest: a tool call last → mid-turn");
+  check(mid("errend") === "yes", "antigravity digest: a last record in ERROR → mid-turn");
+  const dn = run(w, ["digest", "antigravity", "denied"]);
+  check(dn.code === 0 && sections(dn.out)["Files touched"] === "- src/y.txt", `antigravity digest: a write whose result is ERROR is not a touched file\n${sections(dn.out)["Files touched"]}`);
+  const pa = run(w, ["digest", "antigravity", "plainargs"]);
+  check(pa.code === 0 && sections(pa.out)["Files touched"] === "- src/s.txt", `antigravity digest: transcript.jsonl with stringified args — ${pa.err}\n${sections(pa.out)["Files touched"]}`);
+  check(run(w, ["digest", "antigravity", "nope"]).code === 2, "antigravity digest: unknown id → exit 2");
+}
+
+function antigravityDrift() {
+  const cases = [
+    ["garbage", "no line parses to a record", { raw: "{ nope\nnope too\n" }],
+    ["notype", "no record carries a type", { records: [{ step_index: 0, content: "x" }, { step_index: 1 }] }],
+    ["norequest", "USER_INPUT records carry no <USER_REQUEST>", { records: [agyBase("USER_EXPLICIT", "USER_INPUT", { content: "A plain prompt" }), ap("hi")] }],
+  ];
+  const w = world();
+  const convs = [{ id: "fine", folder: path.join(w.proj, "fine"), records: [au("Fine one"), ap("ok")] }];
+  for (const [id, , own] of cases) convs.push({ id, folder: path.join(w.proj, id), ...own });
+  agyPlace(w, convs, { mode: "json" });
+  const r = run(w, ["list", "--json"]);
+  check(r.code === 0 && agyIds(r) === "fine", `antigravity drift: the readable conversation is still listed — ${r.out}`);
+  for (const [id, why] of cases) {
+    check(new RegExp(`skipped antigravity \\S*${id}\\S*transcript_full\\.jsonl: ${why}`).test(r.err), `antigravity drift ${id}: reported by list — ${r.err}`);
+    const d = run(w, ["digest", "antigravity", id]);
+    check(d.code === 3 && d.err.includes("transcript_full.jsonl") && d.err.includes(why) && /line \d+/.test(d.err), `antigravity drift ${id}: digest exit ${d.code}, stderr "${d.err}"`);
+  }
+
+  // an app-data file that exists but cannot be read is reported, never read as "no sessions"; the other source still lists
+  const simple = (t) => [au(t), ap("ok")];
+  const unreadable = (label, setup, { want, listed }) => {
+    const u = world();
+    const app = agyDir(u, "antigravity-cli");
+    agyPlace(u, [{ id: "fb", folder: u.proj, records: simple("Fallback one") }], { mode: "json" });
+    setup(u, app);
+    const r = run(u, ["list", "--json"]);
+    check(r.code === 0 && agyIds(r) === listed, `antigravity unreadable ${label}: listed "${agyIds(r)}", want "${listed}" — ${r.err}`);
+    check(new RegExp(`skipped antigravity \\S*${want}: `).test(r.err), `antigravity unreadable ${label}: a skip line names ${want} — "${r.err}"`);
+    if (listed) {
+      const d = run(u, ["digest", "antigravity", listed]);
+      check(d.code === 0 && sections(d.out)["First prompts"] === "1. Fallback one", `antigravity unreadable ${label}: the fallback conversation digests — ${d.err}`);
+    }
+    return { u, r };
+  };
+  const dbAt = (app) => path.join(app, "conversation_summaries.db");
+  const jsonAt = (app) => path.join(app, "cache", "last_conversations.json");
+  unreadable("malformed JSON", (u, app) => writeFile(jsonAt(app), "{ nope"), { want: "last_conversations\\.json", listed: "" });
+  unreadable("JSON that is not an object", (u, app) => writeFile(jsonAt(app), "[1]"), { want: "last_conversations\\.json", listed: "" });
+  if (sqlite) {
+    const wrongColumns = (app) => {
+      const db = new sqlite.DatabaseSync(dbAt(app));
+      db.exec("CREATE TABLE conversation_summaries (conversation_id text, title text)");
+      db.close();
+    };
+    unreadable("a DB without workspace_uris, JSON present", (u, app) => wrongColumns(app), { want: "conversation_summaries\\.db", listed: "fb" });
+    unreadable("a garbage DB, JSON present", (u, app) => writeFile(dbAt(app), "not a database"), { want: "conversation_summaries\\.db", listed: "fb" });
+    const { r } = unreadable("a DB without workspace_uris, no JSON", (u, app) => {
+      fs.rmSync(jsonAt(app));
+      wrongColumns(app);
+    }, { want: "conversation_summaries\\.db", listed: "" });
+    check(/no such column|workspace_uris/.test(r.err), `antigravity unreadable: the reason is given — "${r.err}"`);
+  }
+
+  // nothing to port is not drift: no skip line, no row
+  const n = world();
+  agyPlace(n, [
+    { id: "empty", folder: path.join(n.proj, "a"), raw: "" },
+    { id: "assistantonly", folder: path.join(n.proj, "b"), records: [ap("hi")] },
+  ], { mode: "json" });
+  const q = run(n, ["list", "--json"]);
+  check(q.code === 0 && agyIds(q) === "" && !q.err.includes("skipped"), `antigravity: nothing to port is silent — ${q.err}`);
+}
+
 function loadCases() {
   const w = world();
   const dir = path.join(w.proj, ".agent-kit-local", "sessions");
@@ -880,6 +1152,9 @@ try {
   vscodeList();
   vscodeDigest();
   vscodeDrift();
+  antigravityList();
+  antigravityDigest();
+  antigravityDrift();
   loadCases();
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -115,7 +115,7 @@ Beyond conventions, every install carries the working process, as skills and sta
   variants.
 - **Memory.** `/module-extract` writes on-demand notes on how a module works, stamped against the source
   commit; `/modules` loads them.
-- **Session port.** `/session-port` lists this project's recent Claude Code, Codex, Cursor and VS Code Copilot
+- **Session port.** `/session-port` lists this project's recent Claude Code, Codex, Cursor, VS Code Copilot and Antigravity
   sessions, summarizes one, and carries what you pick into the current conversation or into a one-time
   handoff another tool loads with `/session-port load`.
 - **UI toolkit.** `/ui-design`, `/ui-extract` and `/ui-detect` shape, audit and polish web and mobile UI,
