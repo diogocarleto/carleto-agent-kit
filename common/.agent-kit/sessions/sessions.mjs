@@ -360,7 +360,8 @@ async function cmdDigest(root, ctx, [harness, id], opts) {
   const session = (await scanReader(reader, ctx, skips)).map((x) => x.session).find((x) => x.id === id);
   if (!session) {
     // A file the scan reported as unreadable is still the session asked for.
-    const bad = skips.find((x) => x.file !== "-" && path.basename(x.file, path.extname(x.file)) === id);
+    const stem = (x) => path.basename(x.file, path.extname(x.file));
+    const bad = skips.find((x) => x.file !== "-" && (stem(x) === id || stem(x).endsWith("-" + id)));
     if (bad) throw new Exit(3, `unreadable ${harness} ${bad.file}: ${bad.reason}`);
     reportSkips(skips);
     throw new Exit(2, `no ${harness} session ${id} for ${root}`);

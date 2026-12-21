@@ -334,6 +334,188 @@ function claudeDrift() {
   }
 }
 
+// ── Codex fixtures ───────────────────────────────────────────────────────────────────────────
+
+const meta = (cwd, id, { source = "cli", git = { branch: "main" }, pad = 0 } = {}) => ({
+  timestamp: ts(),
+  type: "session_meta",
+  payload: { id, cwd, source, timestamp: ts(), ...(git === undefined ? {} : { git }), base_instructions: { text: "B".repeat(pad) } },
+});
+const item = (payload) => ({ timestamp: ts(), type: "response_item", payload });
+const msg = (role, text) => item({ type: "message", role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }] });
+const call = (name, args) => item({ type: "function_call", name, arguments: typeof args === "string" ? args : JSON.stringify(args), call_id: "c" });
+const custom = (name, input) => item({ type: "custom_tool_call", name, input, call_id: "c" });
+
+// <codex>/sessions/2026/12/01/rollout-<stamp>-<id>.jsonl, aged `age` seconds. `raw` writes lines as given.
+function codexFile(w, id, records, { age = 3600, raw } = {}) {
+  const file = path.join(w.codex, "sessions", "2026", "12", "01", `rollout-2026-12-01T10-00-00-${id}.jsonl`);
+  writeFile(file, raw ?? records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  setAge(file, age);
+  return file;
+}
+
+function codexList() {
+  const w = world();
+  const p = w.proj;
+  const CURRENT = "cccccccc-1111-4000-8000-000000000000";
+  const lines = (...recs) => recs;
+
+  codexFile(w, "c1", lines(meta(p, "c1"), msg("user", "First C1"), msg("assistant", "ok")), { age: 3600 });
+  codexFile(w, "c2", lines(meta(path.join(p, "pkg"), "c2", { source: "vscode" }), msg("user", "Prompt from VS Code")), { age: 7200 });
+  // a 200 KB first line, and no git: the head is read in chunks and the branch is null
+  codexFile(w, "big", lines(meta(p, "big", { pad: 200000, git: null }), msg("developer", "dev text"), msg("user", "<environment_context>x</environment_context>"), msg("user", "Prompt after a big meta")), { age: 5400 });
+  // the first session_meta wins: a later one, of another folder and id, changes nothing
+  codexFile(w, "twice", lines(meta(p, "twice"), meta(w.other, "other-id"), msg("user", "Kept")), { age: 4000 });
+  codexFile(w, CURRENT, lines(meta(p, CURRENT), msg("user", "The calling session")), { age: 30 });
+  codexFile(w, "exec", lines(meta(p, "exec", { source: "exec" }), msg("user", "From codex exec")), { age: 30 });
+  codexFile(w, "sub", lines(meta(p, "sub", { source: { subagent: { parent: "x" } } }), meta(p, "parent"), msg("user", "Subagent task")), { age: 30 });
+  codexFile(w, "lab1", lines(meta(w.lab, "lab1"), msg("user", "Sibling project")), { age: 30 });
+  codexFile(w, "oth", lines(meta(w.other, "oth"), msg("user", "Another project")), { age: 30 });
+  // nothing to port: no prompt, an empty file, one unparseable line, only a meta record
+  codexFile(w, "noprompt", lines(meta(p, "noprompt"), msg("developer", "d"), msg("user", "<recommended_plugins>z</recommended_plugins>"), msg("assistant", "hi")), { age: 30 });
+  // a prompt that never comes within the 2 MB head is the cap, not drift: left out silently
+  codexFile(w, "capnull", lines(meta(p, "capnull"), ...Array.from({ length: 2200 }, () => msg("assistant", "A".repeat(1000))), msg("user", "Too late")), { age: 30 });
+  // an image-only prompt is nothing to port, not drift
+  codexFile(w, "imageonly", lines(meta(p, "imageonly"), item({ type: "message", role: "user", content: [{ type: "input_image", image_url: "x" }] }), msg("assistant", "Seen")), { age: 30 });
+  codexFile(w, "empty", null, { age: 30, raw: "" });
+  codexFile(w, "oneline", null, { age: 30, raw: '{"type":"session_meta","pay' });
+  codexFile(w, "metaonly", lines(meta(p, "metaonly")), { age: 30 });
+  writeFile(path.join(w.codex, "sessions", "2026", "12", "01", "notes.jsonl"), JSON.stringify(meta(p, "notrollout")) + "\n");
+  writeFile(path.join(w.codex, "session_index.jsonl"), [
+    { id: "c1", thread_name: "Old name", updated_at: "x" }, { id: "c1", thread_name: "Name from the index", updated_at: "y" },
+    { id: "c2", thread_name: "  ", updated_at: "z" }, "not json",
+  ].map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("\n") + "\n");
+
+  const before = snapshot(w.codex);
+  const r = run(w, ["list", "--json"], { env: { CODEX_THREAD_ID: CURRENT } });
+  check(r.code === 0 && r.err === "", `codex list: exit ${r.code}, stderr "${r.err}"`);
+  const rows = json(r);
+  check(rows.map((x) => x.id).join() === "c1,twice,big,c2", `codex list: ids ${rows.map((x) => x.id)}`);
+  check(rows.every((x) => x.harness === "codex" && Object.keys(x).join() === "harness,id,title,firstPrompt,lastActivity,active"), "codex list: row keys");
+  const by = Object.fromEntries(rows.map((x) => [x.id, x]));
+  check(by.c1.title === "Name from the index" && by.c1.firstPrompt === "First C1", `codex list: the last index line names c1, got "${by.c1.title}"`);
+  check(by.c2.title === "Prompt from VS Code", "codex list: a blank index name falls back to the first prompt");
+  check(by.big.title === "Prompt after a big meta", `codex list: injected text is no prompt, got "${by.big.title}"`);
+  check(snapshot(w.codex) === before, "codex list: wrote into the rollouts");
+  check(run(w, ["list", "--json"], { env: { CODEX_THREAD_ID: CURRENT } }).out === r.out, "codex list: a second run lists the same");
+  check(json(run(w, ["list", "--json"])).some((x) => x.id === CURRENT), "codex list: without CODEX_THREAD_ID the session is listed");
+}
+
+function codexDigest() {
+  const w = world();
+  const p = w.proj;
+  const patch = [
+    "*** Begin Patch", "*** Add File: src/a.txt", "+x", `*** Update File: ${path.join(p, "src", "b.txt")}`, "@@",
+    `*** Delete File: ${path.join(w.other, "z.txt")}`, "*** Update File: src/old.txt", "*** Move to: src/moved.txt", "*** End Patch",
+  ].join("\n");
+  const records = [
+    meta(p, "dg"),
+    msg("developer", "DEVELOPER-TEXT"),
+    msg("user", "<environment_context>a</environment_context>"),
+    msg("user", "# AGENTS.md instructions for /x"),
+    msg("user", "<subagent_notification>c</subagent_notification>"),
+    msg("user", "<recommended_plugins>d</recommended_plugins>"),
+    msg("user", "<permissions instructions>e</permissions instructions>"),
+    msg("user", "<INSTRUCTIONS>f</INSTRUCTIONS>"),
+    msg("user", "First prompt"),
+    msg("assistant", "Assistant text"),
+    item({ type: "reasoning", summary: [], encrypted_content: "x" }),
+    item({ type: "reasoning", summary: [], encrypted_content: "y" }),
+    call("exec_command", { cmd: "ls -la\nsecond line", workdir: p }),
+    call("shell_command", { command: "git status", workdir: p }),
+    call("update_plan", { plan: [] }),
+    custom("apply_patch", patch),
+    custom("exec", "const r = 1;\nmore"),
+    // patch headers inside JS string literals: not at a line start, `\n`-escaped, ended by a quote
+    custom("exec", `await tools.apply_patch("*** Begin Patch\\n*** Add File: src/e.txt\\n+x\\n*** Update File: ${path.join(p, "src", "f.txt")}\\n*** End Patch");`),
+    item({ type: "function_call_output", call_id: "c", output: [{ type: "input_image", image_url: "x" }, { type: "input_image", image_url: "y" }] }),
+    item({ type: "custom_tool_call_output", call_id: "c", output: [{ type: "input_image", image_url: "x" }, { type: "input_text", text: "caption" }] }),
+    item({ type: "function_call_output", call_id: "c", output: "plain output" }),
+    item({ type: "custom_tool_call_output", call_id: "c", output: [{ type: "input_text", text: "array output" }] }),
+    { timestamp: ts(), type: "compacted", payload: { message: "", replacement_history: [] } },
+    { timestamp: ts(), type: "compacted", payload: { message: "" } },
+    { timestamp: ts(), type: "event_msg", payload: { type: "agent_message", message: "EVENT-ONLY" } },
+    item({ type: "web_search_call", status: "completed" }),
+    call("exec_command", { workdir: p }),
+    msg("user", "<turn_aborted>\n  <turn_id>1</turn_id>\n</turn_aborted>"),
+  ];
+  const lines = records.map((x) => JSON.stringify(x));
+  lines.splice(9, 0, "{ not json");
+  codexFile(w, "dg", null, { raw: lines.join("\n") + "\n" });
+  codexFile(w, "calm", [meta(p, "calm"), msg("user", "Hello"), msg("assistant", "Done.")]);
+  codexFile(w, "abortA", [meta(p, "abortA"), msg("user", "Go"), msg("assistant", "Working"), msg("user", "<turn_aborted>x</turn_aborted>")]);
+  codexFile(w, "abortB", [meta(p, "abortB"), msg("user", "Go"), msg("user", "<turn_aborted>x</turn_aborted>"), msg("assistant", "Back")]);
+  codexFile(w, "toolLast", [meta(p, "toolLast"), msg("user", "Go"), call("exec_command", { cmd: "ls" })]);
+
+  const r = run(w, ["digest", "codex", "dg"]);
+  check(r.code === 0, `codex digest: exit ${r.code} — ${r.err}`);
+  const out = r.out;
+  check(out.startsWith("# Digest — codex session dg\n"), "codex digest: title line");
+  check(new RegExp(`^Folder: ${p} · Branch: main · Started: \\S+ · Last activity: \\d{4}-\\d\\d-\\d\\dT[\\d:]+\\+05:30 · Ended mid-turn: yes$`, "m").test(out),
+    `codex digest: header line\n${out.split("\n")[1]}`);
+  const s = sections(out);
+  check(Object.keys(s).join() === "First prompts,Compaction summary,Latest turns,Files touched,Dropped", `codex digest: sections ${Object.keys(s)}`);
+  check(s["First prompts"] === "1. First prompt", `codex digest: first prompts\n${s["First prompts"]}`);
+  check(s["Compaction summary"] === "(none)", "codex digest: an encrypted compaction leaves no summary");
+  check(!/DEVELOPER-TEXT|EVENT-ONLY|<environment_context>|<recommended_plugins>|<INSTRUCTIONS>/.test(out), "codex digest: developer, event and injected text leaked");
+  const turns = s["Latest turns"];
+  check(turns.includes("- **assistant** ("), "codex digest: assistant turn with its time");
+  for (const want of ["- **tool**: exec_command: ls -la\n", "- **tool**: shell_command: git status", '- **tool**: update_plan: {"plan":[]}',
+    "- **tool**: apply_patch: src/a.txt, src/b.txt, ", "- **tool**: exec: const r = 1;",
+    "- **output**: plain output", "- **output**: array output", "- **output**: caption", "- **tool**: exec: await tools.apply_patch("]) check(turns.includes(want), `codex digest: line "${want}"`);
+  check(!turns.includes("second line") && !turns.includes("more"), "codex digest: a command target is its first line");
+  check(!turns.includes(path.join(p, "src")), "codex digest: patch targets are project-relative");
+  check(s["Files touched"] === ["- src/a.txt", "- src/b.txt", `- ${path.join(w.other, "z.txt")}`, "- src/old.txt", "- src/moved.txt", "- src/e.txt", "- src/f.txt"].join("\n"), `codex digest: files\n${s["Files touched"]}`);
+  const d = droppedOf(out);
+  check(d.injected === 7 && d.reasoning === 2 && d["compaction-encrypted"] === 2 && d.malformed === 2 && d.images === 3, `codex digest: dropped ${JSON.stringify(d)}`);
+  check(!("cut" in d) && !("over-budget" in d), "codex digest: nothing cut under the default budget");
+
+  codexFile(w, "sub", [meta(path.join(p, "pkg"), "sub"), msg("user", "Go"), custom("apply_patch", "*** Begin Patch\n*** Add File: a.txt\n*** End Patch")]);
+  check(sections(run(w, ["digest", "codex", "sub"]).out)["Files touched"] === "- pkg/a.txt", "codex digest: a relative patch path resolves against the rollout's cwd");
+  const mid = (id) => /Ended mid-turn: (yes|no)\n/.exec(run(w, ["digest", "codex", id]).out)?.[1];
+  check(mid("calm") === "no", "codex digest: ends on assistant text → not mid-turn");
+  check(mid("abortA") === "yes", "codex digest: <turn_aborted> last → mid-turn");
+  check(mid("abortB") === "no", "codex digest: assistant text after an abort → not mid-turn");
+  check(mid("toolLast") === "yes", "codex digest: a tool call last → mid-turn");
+}
+
+// A format change must read as one: reported on list, exit 3 on digest, never "No sessions found".
+function codexDrift() {
+  const cases = (p) => [
+    ["nometa", "no session_meta in the first 64 lines", { records: [msg("user", "No meta here"), msg("assistant", "x")] }],
+    ["nomapped", "response_item records of no mapped type", { records: [meta(p, "nomapped"), item({ type: "future_kind", x: 1 }), item({ type: "other_kind" })] }],
+    ["noid", "session_meta carries no string id or cwd", { records: [{ timestamp: ts(), type: "session_meta", payload: { cwd: p, source: "cli" } }, msg("user", "Hi")] }],
+    ["nocwd", "session_meta carries no string id or cwd", { records: [{ timestamp: ts(), type: "session_meta", payload: { id: "nocwd", source: "cli" } }, msg("user", "Hi")] }],
+    ["garbage", "no line parses to a record", { raw: "{ nope\nnope too\n" }],
+    ["bigmeta", "no complete line within the first 2 MB", { records: [meta(p, "bigmeta", { pad: 2500000 }), msg("user", "Hi")] }],
+    ["noinput", "user messages carry no input_text content",
+      { records: [meta(p, "noinput"), item({ type: "message", role: "user", content: [{ type: "renamed_text", text: "Hi" }] }), msg("assistant", "x")] }],
+  ];
+  for (const [id, why] of cases("/")) {
+    const w = world();
+    const p = w.proj;
+    const [, , own] = cases(p).find((c) => c[0] === id);
+    codexFile(w, id, own.records ?? null, { raw: own.raw });
+    codexFile(w, "fine", [meta(p, "fine"), msg("user", "Fine one")]);
+    const r = run(w, ["list", "--json"]);
+    check(r.code === 0 && json(r).map((x) => x.id).join() === "fine", `codex drift ${id}: the readable session is still listed — ${r.out}`);
+    check(new RegExp(`skipped codex \\S*${id}\\.jsonl: ${why}`).test(r.err), `codex drift ${id}: reported by list — ${r.err}`);
+    const d = run(w, ["digest", "codex", id]);
+    check(d.code === 3 && d.err.includes(`${id}.jsonl`) && d.err.includes(why) && /line \d+/.test(d.err), `codex drift ${id}: digest exit ${d.code}, stderr "${d.err}"`);
+  }
+  // 64 lines of records and no session_meta among them: reported too
+  const w = world();
+  codexFile(w, "late", [...Array.from({ length: 70 }, () => msg("assistant", "x")), meta(w.proj, "late")]);
+  check(/skipped codex \S*late\.jsonl: no session_meta in the first 64 lines/.test(run(w, ["list"]).err), "codex drift: a session_meta after line 64 is not found");
+  // four bad rollouts: three lines, then a count; the readable one is still listed
+  const w4 = world();
+  for (const n of [1, 2, 3, 4]) codexFile(w4, `bad${n}`, null, { raw: "not json\nstill not json\n" });
+  codexFile(w4, "fine", [meta(w4.proj, "fine"), msg("user", "Fine one")]);
+  const r4 = run(w4, ["list", "--json"]);
+  const errLines = r4.err.trim().split("\n");
+  check(r4.code === 0 && json(r4).length === 1 && errLines.length === 4 && errLines[3] === "skipped codex: … and 1 more", `codex list: 3 skip lines then a count — ${r4.err}`);
+}
+
 function loadCases() {
   const w = world();
   const dir = path.join(w.proj, ".agent-kit-local", "sessions");
@@ -396,6 +578,9 @@ try {
   claudeDigest();
   claudeBudgetAndErrors();
   claudeDrift();
+  codexList();
+  codexDigest();
+  codexDrift();
   loadCases();
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
