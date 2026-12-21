@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.resolve(process.argv[2] ?? path.join(here, "..", "common", ".agent-kit", "sessions", "sessions.mjs"));
@@ -660,6 +660,155 @@ function cursorDrift() {
   }
 }
 
+// ── VS Code fixtures ─────────────────────────────────────────────────────────────────────────
+
+const VS_MAC = ["Library", "Application Support", "Code", "User"];
+const VS_LINUX_INSIDERS = [".config", "Code - Insiders", "User"];
+const vs0 = (v) => ({ kind: 0, v });
+const vsSet = (k, v) => ({ kind: 1, k, v });
+const vsPush = (k, v, i) => ({ kind: 2, k, v, ...(i === undefined ? {} : { i }) });
+const vsReq = (text, response = [], extra = {}) => ({ timestamp: 1796000001000, message: { text }, response, ...extra });
+const vsText = (value) => ({ value });
+
+// <home>/<user dir>/workspaceStorage/<hash of folder>/{workspace.json,chatSessions/<id>.<ext>}, aged `age` seconds.
+function vscodeFile(w, folder, id, records, { age = 3600, raw, user = VS_MAC, ext = "jsonl", workspace } = {}) {
+  const dir = path.join(w.home, ...user, "workspaceStorage", slug(folder));
+  writeFile(path.join(dir, "workspace.json"), workspace ?? JSON.stringify({ folder: pathToFileURL(folder).href }));
+  const file = path.join(dir, "chatSessions", `${id}.${ext}`);
+  writeFile(file, raw ?? (ext === "json" ? JSON.stringify(records) : records.map((r) => JSON.stringify(r)).join("\n") + "\n"));
+  setAge(file, age);
+  return file;
+}
+const vsSimple = (text, extra = {}) => [vs0({ version: 3, creationDate: 1796000000000, requests: [vsReq(text, [vsText("ok")], { result: {} })], ...extra })];
+
+function vscodeList() {
+  const w = world();
+  const p = w.proj;
+  const spaced = path.join(p, "my pkg");
+  fs.mkdirSync(spaced, { recursive: true });
+  vscodeFile(w, p, "v1", vsSimple("First V1", { customTitle: "Custom title" }), { age: 3600 });
+  vscodeFile(w, path.join(p, "pkg"), "v2", vsSimple("In a subfolder"), { age: 7200, user: VS_LINUX_INSIDERS });
+  vscodeFile(w, spaced, "v3", vsSimple("Escaped folder URI"), { age: 5400 });
+  // the older snapshot of an id loses to its .jsonl
+  vscodeFile(w, p, "dup", vsSimple("From the jsonl"), { age: 4000 });
+  vscodeFile(w, p, "dup", vsSimple("From the snapshot")[0].v, { age: 4000, ext: "json" });
+  vscodeFile(w, p, "snap", vsSimple("Snapshot only")[0].v, { age: 4100, ext: "json" });
+  // other folders: a sibling sharing the name prefix, another project, a prefix-only name
+  vscodeFile(w, w.lab, "lab1", vsSimple("Sibling project"), { age: 30 });
+  vscodeFile(w, w.other, "oth", vsSimple("Another project"), { age: 30 });
+  vscodeFile(w, p + "-extra", "pre", vsSimple("Prefix only"), { age: 30 });
+  // nothing to port, and not this project's: all left out without a word
+  vscodeFile(w, p, "empty", null, { age: 30, raw: "" });
+  vscodeFile(w, p, "oneline", null, { age: 30, raw: '{"kind":0,"v":{"requ' });
+  vscodeFile(w, p, "norequests", [vs0({ version: 3, requests: [] })], { age: 30 });
+  vscodeFile(w, p, "blankprompt", vsSimple("   "), { age: 30 });
+  vscodeFile(w, p, "multiroot", vsSimple("Multi-root"), { age: 30, user: VS_LINUX_INSIDERS, workspace: JSON.stringify({ workspace: pathToFileURL(path.join(p, "a.code-workspace")).href }) });
+  vscodeFile(w, p, "nofolder", vsSimple("No folder"), { age: 30, user: VS_LINUX_INSIDERS, workspace: "{}" });
+  vscodeFile(w, p, "badws", vsSimple("Bad workspace.json"), { age: 30, user: VS_LINUX_INSIDERS, workspace: "{ nope" });
+  const before = snapshot(path.join(w.home, "Library")) + snapshot(path.join(w.home, ".config"));
+  const r = run(w, ["list", "--json"]);
+  check(r.code === 0 && r.err === "", `vscode list: exit ${r.code}, stderr "${r.err}"`);
+  const rows = json(r);
+  check(rows.map((x) => x.id).join() === "v1,dup,snap,v3,v2", `vscode list: ids ${rows.map((x) => x.id)}`);
+  check(rows.every((x) => x.harness === "vscode"), "vscode list: harness");
+  check(rows[0].title === "Custom title" && rows[0].firstPrompt === "First V1", `vscode list: customTitle is the title, got "${rows[0].title}"`);
+  check(rows.find((x) => x.id === "dup")?.firstPrompt === "From the jsonl", "vscode list: the .jsonl wins over the .json of one id");
+  check(rows.find((x) => x.id === "v2")?.title === "In a subfolder", "vscode list: no customTitle → first prompt");
+  check(snapshot(path.join(w.home, "Library")) + snapshot(path.join(w.home, ".config")) === before, "vscode list: wrote into the user dirs");
+  check(json(run(w, ["list", "--json"], { cwd: path.join(p, "pkg") })).length === 5, "vscode list: from a subfolder");
+  // proj-lab is not proj and proj is not proj-lab
+  const s = world();
+  vscodeFile(s, s.lab, "labonly", vsSimple("Lab session"));
+  vscodeFile(s, s.proj, "projonly", vsSimple("Proj session"));
+  const labRows = json(run(s, ["list", "--json"], { cwd: s.lab }));
+  check(labRows.map((x) => x.id).join() === "labonly", `vscode list: proj-lab is not proj — ${labRows.map((x) => x.id)}`);
+  check(json(run(s, ["list", "--json"])).map((x) => x.id).join() === "projonly", "vscode list: proj is not proj-lab");
+}
+
+function vscodeDigest() {
+  const w = world();
+  const p = w.proj;
+  const tool = (toolId, extra = {}) => ({ kind: "toolInvocationSerialized", toolId, ...extra });
+  const req1 = vsReq("First prompt", [
+    { kind: "mcpServersStarting" },
+    { kind: "thinking", value: "hmm" },
+    { kind: "thinking", value: "hmm again" },
+    vsText("Looking "),
+    { kind: "inlineReference", inlineReference: {} },
+    vsText("around."),
+    tool("run_in_terminal", { toolSpecificData: { kind: "terminal", commandLine: { original: "ls -la\nsecond line" } }, invocationMessage: { value: "Running `ls -la`" } }),
+    tool("copilot_readFile", { invocationMessage: { value: `Reading [](${pathToFileURL(path.join(p, "src", "a.txt")).href})` } }),
+    tool("copilot_findFiles", { invocationMessage: `Reading [](${pathToFileURL(path.join(w.other, "z.txt")).href})` }),
+    tool("copilot_memory", { invocationMessage: "no path in here" }),
+    tool("hidden", { subAgentInvocationId: "s1" }),
+    { kind: "textEditGroup", uri: { path: path.join(p, "src", "b.txt") } },
+    { kind: "textEditGroup", uri: { path: path.join(w.other, "z.txt") } },
+    { kind: "undoStop" },
+    { kind: "somethingNew", value: "ignored, never counted" },
+    vsText("Done."),
+  ]);
+  const req2 = vsReq("Second prompt", [vsText("Working on it")]);
+  const lines = [
+    vs0({ version: 3, creationDate: 1796000000000, requests: [req1] }),
+    vsSet(["requests", 0, "result"], { timings: {} }),
+    vsPush(["requests"], [vsReq("Discarded", [vsText("never seen")])]),
+    vsPush(["requests"], [{ timestamp: 1796000002000, response: [] }, req2], 1),
+  ].map((r) => JSON.stringify(r));
+  lines.splice(2, 0, "{ not json");
+  vscodeFile(w, p, "dg", null, { raw: lines.join("\n") + '\n{"kind":1,"k":["requ' });
+  // a negative or fractional truncation index is one malformed record, and the log still reads
+  vscodeFile(w, p, "badi", [...vsSimple("Bad index"), vsPush(["requests"], [], -1), vsPush(["requests"], [], 0.5)]);
+
+  const r = run(w, ["digest", "vscode", "dg"]);
+  check(r.code === 0, `vscode digest: exit ${r.code} — ${r.err}`);
+  const out = r.out;
+  check(out.startsWith("# Digest — vscode session dg\n"), "vscode digest: title line");
+  check(out.split("\n")[1] === `Folder: ${p} · Branch: unknown · Started: ${new Date(1796000000000).toISOString()} · Last activity: ${/Last activity: (\S+) ·/.exec(out)?.[1]} · Ended mid-turn: yes`,
+    `vscode digest: header line\n${out.split("\n")[1]}`);
+  const s = sections(out);
+  check(s["First prompts"] === "1. First prompt\n2. Second prompt", `vscode digest: first prompts\n${s["First prompts"]}`);
+  check(!/Discarded|never seen|ignored, never counted|hmm/.test(out), "vscode digest: truncated or ignored content leaked");
+  const turns = s["Latest turns"].split("\n");
+  for (const want of ["- **assistant**: Looking around.", "- **tool**: run_in_terminal: ls -la", `- **tool**: copilot_readFile: ${path.join("src", "a.txt")}`,
+    `- **tool**: copilot_findFiles: ${path.join(w.other, "z.txt")}`, "- **tool**: copilot_memory", "- **assistant**: Done.", "- **assistant**: Working on it"]) {
+    check(turns.includes(want), `vscode digest: line "${want}"\n${s["Latest turns"]}`);
+  }
+  check(!out.includes("second line") && !out.includes("hidden"), "vscode digest: a command target is its first line; a subagent part is not an event");
+  check(s["Files touched"] === ["- src/b.txt", `- ${path.join(w.other, "z.txt")}`].join("\n"), `vscode digest: files\n${s["Files touched"]}`);
+  const d = droppedOf(out);
+  check(d.reasoning === 2 && d.subagent === 1 && d.malformed === 2 && d["partial-last-line"] === 1, `vscode digest: dropped ${JSON.stringify(d)}`);
+  const bi = run(w, ["digest", "vscode", "badi"]);
+  check(bi.code === 0 && droppedOf(bi.out).malformed === 2 && sections(bi.out)["First prompts"] === "1. Bad index", `vscode digest: bad kind 2 index — exit ${bi.code}, ${bi.err}`);
+  // a last request with a result is not mid-turn; a .json snapshot reads like the log
+  vscodeFile(w, p, "calm", vsSimple("Hello"));
+  check(/Ended mid-turn: no\n/.test(run(w, ["digest", "vscode", "calm"]).out), "vscode digest: last request has a result → not mid-turn");
+  vscodeFile(w, p, "snap", vsSimple("From a snapshot")[0].v, { ext: "json" });
+  const sn = run(w, ["digest", "vscode", "snap"]);
+  check(sn.code === 0 && sections(sn.out)["First prompts"] === "1. From a snapshot", `vscode digest: .json snapshot — ${sn.err}`);
+  check(run(w, ["digest", "vscode", "nope"]).code === 2, "vscode digest: unknown id → exit 2");
+}
+
+function vscodeDrift() {
+  const cases = [
+    ["badkind", "unknown change kind 3", { records: [vs0({ requests: [vsReq("Hi")] }), { kind: 3, k: [], v: 1 }] }],
+    ["garbage", "no line parses to a record", { raw: "{ nope\nnope too\n" }],
+    ["nostate", "no kind 0 record carries the state", { records: [vsSet(["requests"], []), vsSet(["x"], 1)] }],
+    ["norequests", "the replayed state has no requests array", { records: [vs0({ version: 3 })] }],
+    ["notext", "no request carries a string message.text", { records: [vs0({ requests: [{ message: {} }, { message: { text: 5 } }] })] }],
+    ["badsnap", "the snapshot does not parse", { raw: "{ nope", ext: "json" }],
+  ];
+  for (const [id, why, own] of cases) {
+    const w = world();
+    vscodeFile(w, w.proj, id, own.records ?? null, { raw: own.raw, ext: own.ext });
+    vscodeFile(w, w.proj, "fine", vsSimple("Fine one"));
+    const r = run(w, ["list", "--json"]);
+    check(r.code === 0 && json(r).map((x) => x.id).join() === "fine", `vscode drift ${id}: the readable chat is still listed — ${r.out}`);
+    check(new RegExp(`skipped vscode [^\\n]*${id}\\.jsonl?: ${why}`).test(r.err), `vscode drift ${id}: reported by list — ${r.err}`);
+    const d = run(w, ["digest", "vscode", id]);
+    check(d.code === 3 && d.err.includes(`${id}.json`) && d.err.includes(why) && /line \d+/.test(d.err), `vscode drift ${id}: digest exit ${d.code}, stderr "${d.err}"`);
+  }
+}
+
 function loadCases() {
   const w = world();
   const dir = path.join(w.proj, ".agent-kit-local", "sessions");
@@ -728,6 +877,9 @@ try {
   cursorList();
   cursorDigest();
   cursorDrift();
+  vscodeList();
+  vscodeDigest();
+  vscodeDrift();
   loadCases();
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
