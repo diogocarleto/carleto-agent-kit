@@ -2,7 +2,7 @@
 /.scratch-target/
 
 # A contributor's global gitignore may ignore any directory named .claude / .codex / .cursor /
-# .agent-kit / .vscode. This kit SHIPS all five under common/ as the agent layer, so re-include them
+# .agent-kit / .agents / .vscode. This kit SHIPS all of them under common/ as the agent layer, so re-include them
 # (negation overrides the global ignore). Without this, `git add` silently skips the entire tree.
 !common/.claude/
 !common/.claude/**
@@ -14,6 +14,8 @@
 !common/.vscode/**
 !common/.agent-kit/
 !common/.agent-kit/**
+!common/.agents/
+!common/.agents/**
 
 # This repo does NOT install the kit into itself (CONTRIBUTING → "Working on the kit"). The only agent
 # files at the root are the two hand-written harness entrypoints below. Re-include both the directory AND
@@ -44,6 +46,7 @@
 /.cursor/
 /.github/
 /.vscode/
+/.agents/
 /.agent-kit-local/context/
 /.user-kit/
 /.user-kit-local/

@@ -44,6 +44,10 @@
 #       those two keys are then MERGED into it, in one write, because without them the VS Code harness
 #       runs misconfigured. Nothing else in the file is touched; an existing value for either key is
 #       left alone, and a file carrying comments is warned about rather than rewritten.
+#   common/.agents/skills.json    → <target>/.agents/skills.json            (Antigravity: points it at .claude/skills,
+#       so the skills are never copied. Seeded like .claude/settings.json: the kit's one entry is MERGED into
+#       an existing file on every run, --reset-defaults included, and an entry the project already has for
+#       that path is left alone; a file with comments is warned about, not rewritten)
 #   stacks/<s>/context/           → <target>/.agent-kit-local/context/     (stack-canonical "context":
 #       architecture.md, build-commands.md                                  framework architecture + build)
 #   stacks/<s>/modules/<name>/    → <target>/.agent-kit-local/modules/<name>/  (stack-shipped MODULE
@@ -58,7 +62,8 @@
 # a stray local override would shadow the kit defaults).
 #
 #   Codex AGENTS.md + agents/code-reviewer.md, the Cursor rule (.cursor/rules/agent-kit.mdc), and the
-#   VS Code instructions (.github/copilot-instructions.md) are GENERATED in-target by `make -C .codex sync-agents`.
+#   VS Code instructions (.github/copilot-instructions.md) and the Antigravity rules (.agents/rules/agent-kit-*.md,
+#   one @-include per Tier-0 doc) are GENERATED in-target by `make -C .codex sync-agents`.
 #
 # SHARED ↔ PROJECT BOUNDARY (enforced structurally, not by a filter file):
 #   common/ contains ONLY shared files, so the overlay copy can never touch project-OWNED content.
@@ -78,13 +83,14 @@
 #   ./install.sh <stack> <target> --reset-defaults
 #                                            REPLACE every SEED file (CLAUDE.md, settings.json,
 #                                            default.rules, permissions.json, .vscode/settings.json,
-#                                            .codex/config.toml, context/, and the modules/ dirs this
+#                                            .agents/skills.json, .codex/config.toml, context/, and the modules/ dirs this
 #                                            stack DECLARES)
 #                                            with the kit version, and delete
 #                                            settings.local.json. Local edits to them are LOST —
 #                                            no drift check is performed; ask for one first if wanted.
 #                                            Generated keys are then re-added: claudeMdExcludes in
-#                                            settings.json, developer_instructions in config.toml.
+#                                            settings.json, developer_instructions in config.toml, the
+#                                            .claude/skills entry in .agents/skills.json.
 #                                            A module dir the stack does NOT declare — anything the
 #                                            project wrote, and modules/INDEX.md — is never touched.
 #                                            (implies a run even if already on the latest version)
@@ -754,7 +760,7 @@ ensure_claude_md_excludes() {
 
 # The context/ seeds are the only STACK-owned ones — every other seed comes from common/ and is the
 # same whatever stack you pick. So they are the only ones a stack SWITCH can leave stale: they hold the
-# old stack's framework prose and load as always-on Tier-0 on all four harnesses. "Project-owned" is
+# old stack's framework prose and load as always-on Tier-0 on all five harnesses. "Project-owned" is
 # earned by editing, not by existing — byte-identical to the old stack's seed proves it was never
 # touched, so replacing it loses nothing. Anything else is kept and flagged for a human to read.
 seed_context() {  # <src-file> <dest-file> <basename>
@@ -815,25 +821,34 @@ seed_stack_modules() {
   done
 }
 
-# One python pass serves merge AND probe for BOTH VS Code keys, from PARSED json rather than a text
-# match (a grep for a key also hits it inside a comment or nested under a language block,
-# "[python]": {...}, and would then skip the merge while reporting "already set" — a silent miss, the
-# opposite of this code's design). `probe` runs the identical read path without writing, so --check
-# previews the real verdict instead of promising a merge that would not happen.
-# Prints one line per key, IN THE ORDER GIVEN: "merged <key>" when it was (or would be) added, else
+# ONE JSON-merge helper serves every kit-owned part layered into a project-owned JSON file: the two VS Code
+# keys, an item of a named array (.agents/skills.json's entries), and a regenerated object key. One python
+# pass serves merge AND probe, from PARSED json rather than a text match (a grep for a key also hits it
+# inside a comment or nested under a language block, "[python]": {...}, and would then skip the merge while
+# reporting "already set" — a silent miss, the opposite of this code's design). `probe` runs the identical
+# read path without writing, so --check previews the real verdict instead of promising a merge that would
+# not happen.
+#   keys <key>…           add each missing top-level key as false; one already present (any value) is kept
+#   add-item <key> <json> append the item to the top-level array <key> (created when absent), unless an equal
+#                         item, or an object with the same "path" (one leading ./ and one trailing / ignored), is already there: that one is the project's
+#   regen-key <key> <json> replace the top-level object <key> with the item, keeping the project's "enabled"
+#                         value, if it set one; a missing key is added. Text equal to the result is "kept"
+# Prints one line per key, IN THE ORDER GIVEN: "merged <key>" when it was (or would be) written, else
 # "kept <key> <json-value>" — the caller turns each into its own note and records whether that key
 # ends up false, which report_foreign_instructions (step 5/6, below) reads back.
-# Exit codes: 0 at least one key merged (or would be) · 3 every key already present ·
+# Exit codes: 0 at least one change made (or would be) · 3 nothing to change ·
 #             4 unparseable · 5 no python3 · 6 write failed
+# Only the touched text changes: never a round-trip of the whole file, so a project's indentation, line
+# endings, BOM, non-ASCII strings, key order and file mode all survive.
 # ⚠ Lives in its own function, never inlined behind `$(...)`: macOS's /bin/bash is 3.2, which
 # mis-parses a heredoc written directly inside a command substitution. The caller captures our
-# stdout with `out="$(vscode_chat_keys_py …)"` instead — same shape as claude_settings_py.
-vscode_chat_keys_py() {  # <file> merge|probe <key>…
+# stdout with `out="$(json_merge_py …)"` instead — same shape as claude_settings_py.
+json_merge_py() {  # <file> merge|probe keys <key>… | add-item <key> <json> | regen-key <key> <json>
   command -v python3 >/dev/null 2>&1 || return 5
   python3 - "$@" <<'PY'
 import json, os, re, stat, sys, tempfile
 
-path, mode, keys = sys.argv[1], sys.argv[2], sys.argv[3:]
+path, mode, op, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 try:
     with open(path, "rb") as f:
         blob = f.read()
@@ -847,37 +862,145 @@ except Exception:
 if not isinstance(cfg, dict):
     sys.exit(4)
 
-missing = [k for k in keys if k not in cfg]
+nl = "\r\n" if "\r\n" in raw else "\n"
+m = re.search(r'(?m)^([ \t]+)"', raw)
+ind = m.group(1) if m else "  "
+
+
+def spans():
+    """top-level member -> (start, end) of its value text, found by decoding the strict JSON in place."""
+    dec, out, i, n = json.JSONDecoder(), {}, raw.index("{") + 1, len(raw)
+
+    def skip(j):
+        while j < n and raw[j] in " \t\r\n":
+            j += 1
+        return j
+
+    while True:
+        i = skip(i)
+        if raw[i] == "}":
+            return out
+        k, i = dec.raw_decode(raw, i)
+        i = skip(i)
+        if raw[i] != ":":
+            raise ValueError
+        i = skip(i + 1)
+        s = i
+        _, i = dec.raw_decode(raw, i)
+        out[k] = (s, i)
+        i = skip(i)
+        if raw[i] == ",":
+            i += 1
+
+
+def norm(p):
+    """a path as the same folder is spelled two ways: one leading ./ and one trailing / do not count"""
+    if not isinstance(p, str):
+        return p
+    p = p[2:] if p.startswith("./") else p
+    return p[:-1] if p.endswith("/") and len(p) > 1 else p
+
+
+def same(a, b):
+    if a == b:
+        return True
+    return (isinstance(a, dict) and isinstance(b, dict) and "path" in a and "path" in b
+            and norm(a["path"]) == norm(b["path"]))
+
+
+def dump(value):
+    """a value rendered at member depth, in the file's own indentation and line ending"""
+    return json.dumps(value, indent=ind, ensure_ascii=False).replace("\n", nl + ind)
+
+
+def one(k, v):
+    return '%s"%s": %s' % (ind, k, dump(v))
+
+
+result, new_members, edits = [], [], []   # edits: (start, end, text)
+try:
+    where = spans()
+    if op == "keys":
+        for k in args:
+            if k in cfg:
+                result.append("kept %s %s" % (k, json.dumps(cfg[k])))
+            else:
+                result.append("merged %s" % k)
+                new_members.append('%s"%s": false' % (ind, k))
+    elif op == "add-item":
+        k, item = args[0], json.loads(args[1])
+        if k not in cfg:
+            result.append("merged %s" % k)
+            new_members.append(one(k, [item]))
+        elif not isinstance(cfg[k], list):
+            sys.exit(4)
+        elif any(same(e, item) for e in cfg[k]):
+            result.append("kept %s %s" % (k, json.dumps(cfg[k])))
+        else:
+            result.append("merged %s" % k)
+            s, e = where[k]
+            before = raw[s:e - 1]
+            body = before.rstrip()
+            text = json.dumps(item, ensure_ascii=False)
+            if not cfg[k]:
+                arr = "[" + text + "]"
+            elif "\n" in raw[s:e]:
+                arr = body + "," + nl + ind * 2 + text + before[len(body):] + "]"
+            else:
+                arr = body + ", " + text + "]"
+            edits.append((s, e, arr))
+    elif op == "regen-key":
+        k, val = args[0], json.loads(args[1])
+        if k not in cfg:
+            result.append("merged %s" % k)
+            new_members.append(one(k, val))
+        else:
+            old = cfg[k]
+            if isinstance(old, dict) and isinstance(val, dict) and "enabled" in old:
+                val = dict(val, enabled=old["enabled"])
+            s, e = where[k]
+            text = dump(val)
+            if raw[s:e] == text:
+                result.append("kept %s %s" % (k, json.dumps(old)))
+            else:
+                result.append("merged %s" % k)
+                edits.append((s, e, text))
+    else:
+        sys.exit(4)
+except SystemExit:
+    raise
+except Exception:
+    sys.exit(4)
 
 
 def report():
-    for k in keys:
-        print(("kept %s %s" % (k, json.dumps(cfg[k]))) if k in cfg else ("merged %s" % k))
+    for line in result:
+        print(line)
 
 
-if not missing:
+if not new_members and not edits:
     report()
     sys.exit(3)
 if mode == "probe":
     report()
     sys.exit(0)
 
-# Insert every missing key in ONE atomic write, never re-serialize: json.dump would round-trip the
-# whole file — normalizing a project's indentation, collapsing duplicate keys, re-rendering floats and
-# reordering nothing but still rewriting every line — the same bad trade the comment guard below
-# refuses. We only ever reach here on strict JSON (JSONC fails the parse and warns), so appending
-# members before the final brace is safe. Indentation and line ending are copied from the file itself.
-close = raw.rfind("}")
-if close == -1:
-    sys.exit(4)
-nl = "\r\n" if "\r\n" in raw else "\n"
-m = re.search(r'(?m)^([ \t]+)"', raw)
-ind = m.group(1) if m else "  "
-head, tail = raw[:close], raw[close:]
-stripped = head.rstrip()
-gap = head[len(stripped):] or nl
-block = ("," + nl).join('%s"%s": false' % (ind, k) for k in missing)
-new = stripped + ("," if cfg else "") + nl + block + gap + tail
+# Splice in ONE atomic write, never re-serialize: json.dump would round-trip the whole file — normalizing
+# a project's indentation, collapsing duplicate keys, re-rendering floats and reordering nothing but still
+# rewriting every line — the same bad trade the comment guard below refuses. We only ever reach here on
+# strict JSON (JSONC fails the parse and warns), so replacing a value's text and appending members before
+# the final brace is safe. Indentation and line ending are copied from the file itself.
+new = raw
+for s, e, text in sorted(edits, reverse=True):
+    new = new[:s] + text + new[e:]
+if new_members:
+    close = new.rfind("}")
+    if close == -1:
+        sys.exit(4)
+    head, tail = new[:close], new[close:]
+    stripped = head.rstrip()
+    gap = head[len(stripped):] or nl
+    new = stripped + ("," if cfg else "") + nl + ("," + nl).join(new_members) + gap + tail
 
 # Resolve first: a dotfile manager may symlink settings.json, and replacing the LINK with a regular
 # file would quietly detach it from the profile it belongs to. Write beside the real file, then
@@ -889,7 +1012,7 @@ except OSError:
     perm = None
 tmp = None
 try:
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(real) or ".", prefix=".settings-", suffix=".json")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(real) or ".", prefix=".merge-", suffix=".json")
     # newline="" so the copied line ending is written through untranslated; utf-8-sig only when the
     # file already had a BOM. mkstemp creates at 0600, so restore the original mode before the
     # replace or a project's 0644 settings.json silently becomes owner-only.
@@ -933,7 +1056,7 @@ ensure_vscode_chat_keys() {
   if cmp -s "$COMMON/.vscode/settings.json" "$d"; then return 0; fi   # kit's own copy already has both
 
   [ "$CHECK" = 1 ] && mode=probe
-  if out="$(vscode_chat_keys_py "$d" "$mode" chat.useClaudeMdFile chat.useAgentsMdFile)"; then rc=0; else rc=$?; fi
+  if out="$(json_merge_py "$d" "$mode" keys chat.useClaudeMdFile chat.useAgentsMdFile)"; then rc=0; else rc=$?; fi
 
   case "$rc" in
     0|3)
@@ -969,6 +1092,35 @@ ensure_vscode_chat_keys() {
       note "     \"chat.useAgentsMdFile\": false"
       VSCODE_CLAUDEMD_OK=0; VSCODE_CLAUDEMD_FAILED=1
       VSCODE_AGENTSMD_OK=0; VSCODE_AGENTSMD_FAILED=1
+      ;;
+  esac
+}
+
+# Antigravity reads its skills from the folders .agents/skills.json lists, so the kit's one entry, .claude/skills,
+# is what makes it see the skills without a copy. The manifest is a seed (a project may list its own folders),
+# so a kept file is still given that entry: added when no entry has that path, left alone when one does.
+# Same shape as ensure_vscode_chat_keys, through the same helper; the verdicts, the JSONC refusal and the
+# no-python3 advice carry over.
+ensure_agents_skills_entry() {
+  local d="$TARGET/.agents/skills.json" mode=merge rc=0 out entry='{"path": ".claude/skills"}'
+  [ -f "$d" ] || return 0
+  if cmp -s "$COMMON/.agents/skills.json" "$d"; then return 0; fi   # kit's own copy already has it
+  [ "$CHECK" = 1 ] && mode=probe
+  if out="$(json_merge_py "$d" "$mode" add-item entries "$entry")"; then rc=0; else rc=$?; fi
+  case "$rc" in
+    0) if [ "$mode" = probe ]; then note "[check] would add the .claude/skills entry to .agents/skills.json"
+       else note "antigravity: added the .claude/skills entry to .agents/skills.json"; fi ;;
+    3) note "antigravity: .agents/skills.json already lists .claude/skills — left as is" ;;
+    *)
+      case "$rc" in
+        4) note "⚠ antigravity: could not merge — .agents/skills.json is not a readable JSON object with an entries array" ;;
+        5) note "⚠ antigravity: could not merge — no python3 on PATH" ;;
+        *) note "⚠ antigravity: could not merge — .agents/skills.json could not be written" ;;
+      esac
+      note "   (a comment, a trailing comma or any JSONC syntax puts it in the first case; the file"
+      note "    is left exactly as it was rather than rewritten, which would eat those comments.)"
+      note "   Antigravity will not see the kit's skills. Add this item to \"entries\" by hand:"
+      note "     $entry"
       ;;
   esac
 }
@@ -1097,7 +1249,7 @@ if [ "$RESET_DEFAULTS" = 1 ]; then
   echo ""
   reset_mods="$(stack_modules | tr '\n' ' ')"
   echo "   REPLACES  .claude/CLAUDE.md  .claude/settings.json  .codex/rules/default.rules"
-  echo "             .codex/config.toml  .cursor/permissions.json  .vscode/settings.json"
+  echo "             .codex/config.toml  .cursor/permissions.json  .vscode/settings.json  .agents/skills.json"
   echo "             .agent-kit-local/context/{architecture,build-commands}.md"
   if [ -n "$reset_mods" ]; then
   echo "             .agent-kit-local/modules/ — ONLY these, shipped by stack '$STACK':"
@@ -1174,6 +1326,8 @@ seed_once "$COMMON/.codex/rules/default.rules" "$TARGET/.codex/rules/default.rul
 seed_once "$COMMON/.cursor/permissions.json"  "$TARGET/.cursor/permissions.json"   common/.cursor/permissions.json
 seed_once "$COMMON/.vscode/settings.json"     "$TARGET/.vscode/settings.json"      common/.vscode/settings.json
 ensure_vscode_chat_keys   # a pre-existing project settings.json is kept, but still needs these two keys
+seed_once "$COMMON/.agents/skills.json"        "$TARGET/.agents/skills.json"        common/.agents/skills.json
+ensure_agents_skills_entry   # an edited manifest is kept, but still needs the kit's one entry
 seed_once_codex_config "$COMMON/.codex/config.toml" "$TARGET/.codex/config.toml"    common/.codex/config.toml
 seed_context "$STACK_ROOT/$STACK/context/architecture.md"    "$TARGET/.agent-kit-local/context/architecture.md"   architecture.md
 seed_context "$STACK_ROOT/$STACK/context/build-commands.md"  "$TARGET/.agent-kit-local/context/build-commands.md" build-commands.md
