@@ -48,6 +48,11 @@
 #       so the skills are never copied. Seeded like .claude/settings.json: the kit's one entry is MERGED into
 #       an existing file on every run, --reset-defaults included, and an entry the project already has for
 #       that path is left alone; a file with comments is warned about, not rewritten)
+#   common/.agents/agent-kit-permissions.json → <target>/.agents/agent-kit-permissions.json  (Antigravity: the kit's
+#       command(...) grants, read by the approve.mjs hook; a plain seed)
+#   common/.agents/hooks.json     → <target>/.agents/hooks.json            (Antigravity: the PreToolUse group that runs
+#       .agent-kit/antigravity/approve.mjs. The group is GENERATED: rewritten on every run, --reset-defaults
+#       included, keeping only the project's `enabled` value; every other group is the project's)
 #   stacks/<s>/context/           → <target>/.agent-kit-local/context/     (stack-canonical "context":
 #       architecture.md, build-commands.md                                  framework architecture + build)
 #   stacks/<s>/modules/<name>/    → <target>/.agent-kit-local/modules/<name>/  (stack-shipped MODULE
@@ -83,14 +88,15 @@
 #   ./install.sh <stack> <target> --reset-defaults
 #                                            REPLACE every SEED file (CLAUDE.md, settings.json,
 #                                            default.rules, permissions.json, .vscode/settings.json,
-#                                            .agents/skills.json, .codex/config.toml, context/, and the modules/ dirs this
+#                                            .agents/{skills.json,hooks.json,agent-kit-permissions.json}, .codex/config.toml, context/, and the modules/ dirs this
 #                                            stack DECLARES)
 #                                            with the kit version, and delete
 #                                            settings.local.json. Local edits to them are LOST —
 #                                            no drift check is performed; ask for one first if wanted.
 #                                            Generated keys are then re-added: claudeMdExcludes in
 #                                            settings.json, developer_instructions in config.toml, the
-#                                            .claude/skills entry in .agents/skills.json.
+#                                            .claude/skills entry in .agents/skills.json, the permissions
+#                                            group in .agents/hooks.json.
 #                                            A module dir the stack does NOT declare — anything the
 #                                            project wrote, and modules/INDEX.md — is never touched.
 #                                            (implies a run even if already on the latest version)
@@ -832,7 +838,8 @@ seed_stack_modules() {
 #   add-item <key> <json> append the item to the top-level array <key> (created when absent), unless an equal
 #                         item, or an object with the same "path" (one leading ./ and one trailing / ignored), is already there: that one is the project's
 #   regen-key <key> <json> replace the top-level object <key> with the item, keeping the project's "enabled"
-#                         value, if it set one; a missing key is added. Text equal to the result is "kept"
+#                         value, if it set one; a missing key is added. A value equal to the result (parsed, so
+#                         layout never matters) is "kept"
 # Prints one line per key, IN THE ORDER GIVEN: "merged <key>" when it was (or would be) written, else
 # "kept <key> <json-value>" — the caller turns each into its own note and records whether that key
 # ends up false, which report_foreign_instructions (step 5/6, below) reads back.
@@ -960,7 +967,9 @@ try:
                 val = dict(val, enabled=old["enabled"])
             s, e = where[k]
             text = dump(val)
-            if raw[s:e] == text:
+            # semantic, not textual: dump() takes its indent from the file, so a one-line or minified file
+            # would never match its own output and would be rewritten, and re-indented, on every install
+            if old == val:
                 result.append("kept %s %s" % (k, json.dumps(old)))
             else:
                 result.append("merged %s" % k)
@@ -1125,6 +1134,46 @@ ensure_agents_skills_entry() {
   esac
 }
 
+# .agents/hooks.json holds the kit's one PreToolUse group, agent-kit-permissions, beside the project's own
+# groups. Like claudeMdExcludes, that group is GENERATED: rewritten on every install, even into an edited file,
+# keeping only the project's `enabled` value. Because it is the only thing the kit ships there, a file with no
+# other group is untouched by definition, so an existing file is never re-copied: the regeneration alone brings
+# it to the seed, and a project's `enabled: false` survives. Only a missing file (or --reset-defaults) copies.
+seed_once_agents_hooks() {  # <src-file> <dest-file>
+  local s="$1" d="$2"
+  [ -f "$s" ] || return 0
+  if [ -f "$d" ] && [ "$RESET_DEFAULTS" = 0 ]; then note "keep (project-owned, its group is regenerated): ${d#$TARGET/}"; return 0; fi
+  run "mkdir -p \"$(dirname "$d")\""
+  run "cp \"$s\" \"$d\""
+  [ "$RESET_DEFAULTS" = 1 ] && note "reset to kit default: ${d#$TARGET/}" || note "seeded: ${d#$TARGET/}"
+}
+
+ensure_agents_hooks_group() {
+  local d="$TARGET/.agents/hooks.json" mode=merge rc=0 out grp=""
+  [ -f "$d" ] || return 0
+  if cmp -s "$COMMON/.agents/hooks.json" "$d"; then return 0; fi   # kit's own copy already has it
+  [ "$CHECK" = 1 ] && mode=probe
+  grp="$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["agent-kit-permissions"]))' "$COMMON/.agents/hooks.json" 2>/dev/null)" || grp=""
+  if [ -z "$grp" ]; then rc=5   # no python3 to read the seed's group either
+  elif out="$(json_merge_py "$d" "$mode" regen-key agent-kit-permissions "$grp")"; then rc=0; else rc=$?; fi
+  case "$rc" in
+    0) if [ "$mode" = probe ]; then note "[check] would regenerate the agent-kit-permissions group in .agents/hooks.json"
+       else note "antigravity: regenerated the agent-kit-permissions group in .agents/hooks.json"; fi ;;
+    3) note "antigravity: the agent-kit-permissions group in .agents/hooks.json is current — left as is" ;;
+    *)
+      case "$rc" in
+        4) note "⚠ antigravity: could not merge — .agents/hooks.json is not a readable JSON object" ;;
+        5) note "⚠ antigravity: could not merge — no python3 on PATH" ;;
+        *) note "⚠ antigravity: could not merge — .agents/hooks.json could not be written" ;;
+      esac
+      note "   (a comment, a trailing comma or any JSONC syntax puts it in the first case; the file"
+      note "    is left exactly as it was rather than rewritten, which would eat those comments.)"
+      note "   Antigravity will not auto-approve the kit's granted commands. Copy the \"agent-kit-permissions\""
+      note "   group from the kit's common/.agents/hooks.json into the top level of .agents/hooks.json by hand."
+      ;;
+  esac
+}
+
 # The Claude entrypoint has the SAME "the project already owns this file" shape as .vscode/settings.json
 # — with a far larger loss. A project that used Claude Code before adopting the kit already has a
 # CLAUDE.md, so seed_once correctly keeps it, and Claude — the kit's PRIMARY harness — then loads NONE
@@ -1171,13 +1220,27 @@ codex_lever_in_place() {
 # did (CLAUDE_EXCLUDES_IN_PLACE, the VSCODE_* globals, codex_lever_in_place), never assumed, so this
 # can never claim a skip whose lever is not in place.
 report_foreign_instructions() {
-  local has_claude=0 has_agents=0 has_rules=0 names="" ok_names="" ok_keys=""
+  local has_claude=0 has_agents=0 has_rules=0 has_gemini=0 names="" ok_names="" ok_keys="" agy="" f
   [ -f "$TARGET/CLAUDE.md" ]     && has_claude=1
   [ -f "$TARGET/AGENTS.md" ]     && has_agents=1
+  [ -f "$TARGET/GEMINI.md" ]     && has_gemini=1
   [ -d "$TARGET/.claude/rules" ] && has_rules=1
 
-  if [ "$has_claude" = 0 ] && [ "$has_agents" = 0 ] && [ "$has_rules" = 0 ]; then
-    note "foreign instruction files: none (no root CLAUDE.md, AGENTS.md or .claude/rules/)"
+  # antigravity: loads a root/nested AGENTS.md and GEMINI.md, the legacy .agent/rules/ and any rule file
+  # in .agents/rules/ that is not the kit's own marked agent-kit-*.md. It never reads CLAUDE.md.
+  [ "$has_agents" = 1 ] && agy="AGENTS.md"
+  [ "$has_gemini" = 1 ] && agy="${agy:+$agy, }GEMINI.md"
+  [ -f "$TARGET/.agents/AGENTS.md" ] && agy="${agy:+$agy, }.agents/AGENTS.md"
+  [ -f "$TARGET/.agents/GEMINI.md" ] && agy="${agy:+$agy, }.agents/GEMINI.md"
+  [ -d "$TARGET/.agent/rules" ]      && agy="${agy:+$agy, }.agent/rules/"
+  for f in "$TARGET"/.agents/rules/*.md; do
+    [ -f "$f" ] || continue
+    case "$(basename "$f")" in agent-kit-*) grep -q '^<!-- GENERATED by' "$f" && continue ;; esac
+    agy="${agy:+$agy, }.agents/rules/*.md"; break
+  done
+
+  if [ "$has_claude" = 0 ] && [ "$has_agents" = 0 ] && [ "$has_rules" = 0 ] && [ -z "$agy" ]; then
+    note "foreign instruction files: none (no root CLAUDE.md, AGENTS.md, GEMINI.md or .claude/rules/)"
     return 0
   fi
 
@@ -1191,10 +1254,12 @@ report_foreign_instructions() {
   fi
 
   # claude: claudeMdExcludes always covers all three, whichever of them exist.
-  if [ "$CLAUDE_EXCLUDES_IN_PLACE" = 1 ]; then
-    note "  claude: skips $names (claudeMdExcludes)"
-  else
-    note "  ⚠ claude: still loads $names — claudeMdExcludes is not in place (see above)"
+  if [ -n "$names" ]; then
+    if [ "$CLAUDE_EXCLUDES_IN_PLACE" = 1 ]; then
+      note "  claude: skips $names (claudeMdExcludes)"
+    else
+      note "  ⚠ claude: still loads $names — claudeMdExcludes is not in place (see above)"
+    fi
   fi
 
   # codex: only ever reads a root/nested AGENTS.md — never CLAUDE.md or .claude/rules/.
@@ -1238,6 +1303,10 @@ report_foreign_instructions() {
   # cursor: an acknowledged gap — no switch exists.
   [ "$has_agents" = 1 ] \
     && note "  ⚠ cursor: still loads AGENTS.md — Cursor has no setting to turn it off"
+
+  # antigravity: an acknowledged gap too — .agents/rules.json's exclude hides only discovered items.
+  [ -n "$agy" ] \
+    && note "  ⚠ antigravity: still loads $agy — Antigravity has no setting to turn it off"
   return 0
 }
 
@@ -1250,6 +1319,7 @@ if [ "$RESET_DEFAULTS" = 1 ]; then
   reset_mods="$(stack_modules | tr '\n' ' ')"
   echo "   REPLACES  .claude/CLAUDE.md  .claude/settings.json  .codex/rules/default.rules"
   echo "             .codex/config.toml  .cursor/permissions.json  .vscode/settings.json  .agents/skills.json"
+  echo "             .agents/hooks.json  .agents/agent-kit-permissions.json"
   echo "             .agent-kit-local/context/{architecture,build-commands}.md"
   if [ -n "$reset_mods" ]; then
   echo "             .agent-kit-local/modules/ — ONLY these, shipped by stack '$STACK':"
@@ -1328,6 +1398,9 @@ seed_once "$COMMON/.vscode/settings.json"     "$TARGET/.vscode/settings.json"   
 ensure_vscode_chat_keys   # a pre-existing project settings.json is kept, but still needs these two keys
 seed_once "$COMMON/.agents/skills.json"        "$TARGET/.agents/skills.json"        common/.agents/skills.json
 ensure_agents_skills_entry   # an edited manifest is kept, but still needs the kit's one entry
+seed_once "$COMMON/.agents/agent-kit-permissions.json" "$TARGET/.agents/agent-kit-permissions.json" common/.agents/agent-kit-permissions.json
+seed_once_agents_hooks "$COMMON/.agents/hooks.json" "$TARGET/.agents/hooks.json"
+ensure_agents_hooks_group   # the generated group, rewritten on every run — --reset-defaults included
 seed_once_codex_config "$COMMON/.codex/config.toml" "$TARGET/.codex/config.toml"    common/.codex/config.toml
 seed_context "$STACK_ROOT/$STACK/context/architecture.md"    "$TARGET/.agent-kit-local/context/architecture.md"   architecture.md
 seed_context "$STACK_ROOT/$STACK/context/build-commands.md"  "$TARGET/.agent-kit-local/context/build-commands.md" build-commands.md

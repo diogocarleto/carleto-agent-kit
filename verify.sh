@@ -1267,9 +1267,21 @@ session_port_gate() {
   note "✓" "sessions.mjs lists, digests and loads sessions within budget, and fails loudly on an unknown format"
 }
 
-# ── every script a skill runs is granted in all four seeds ───────────────────────────────────
+# ── approve.mjs gate ─────────────────────────────────────────────────────────────────────────
+# Antigravity's hook decides, for every run_command, whether the kit's grants cover it. A drift either prompts
+# on a granted command or auto-approves an ungranted one. Hermetic: a temp copy of the script beside a grants file.
+approve_gate() {
+  local before=$fail
+  command -v node >/dev/null 2>&1 || { note "-" "approve.mjs: node not installed — skipped"; return 0; }
+  node "$SRC/tests/approve.test.mjs" >"$OUT/approve-test.log" 2>&1 \
+    || bad "approve.mjs: test failed — $(tr '\n' ' ' <"$OUT/approve-test.log")"
+  [ "$fail" -eq "$before" ] || return 0
+  note "✓" "approve.mjs approves an all-granted chain and prompts on everything else, always with an explicit decision"
+}
+
+# ── every script a skill runs is granted in all five seeds ─────────────────────────────────
 # A skill that runs `node .agent-kit/<dir>/<x>.mjs` prompts on every call in a project whose seeds lack the
-# grant, and the four permission files are one policy in four syntaxes, so one missed seed is a harness that
+# grant, and the five permission files are one policy in five syntaxes, so one missed seed is a harness that
 # prompts alone. Read both mirrors' skills, so a script named in only one still has to be granted.
 skill_scripts_are_granted() {
   local before=$fail scripts p s
@@ -1285,9 +1297,11 @@ skill_scripts_are_granted() {
     grep -qF "node $p" "$s" || bad "skill script $p has no grant in .cursor/permissions.json"
     s="$SRC/common/.vscode/settings.json"
     grep -qF "\"node $p\": true" "$s" || bad "skill script $p has no grant in .vscode/settings.json"
+    s="$SRC/common/.agents/agent-kit-permissions.json"
+    grep -qF "\"command(node $p)\"" "$s" || bad "skill script $p has no grant in .agents/agent-kit-permissions.json"
   done
   [ "$fail" -eq "$before" ] || return 0
-  note "✓" "every node script a skill runs is granted in all four permission seeds"
+  note "✓" "every node script a skill runs is granted in all five permission seeds"
 }
 
 # ── the parity gate's enumeration ────────────────────────────────────────────────────────────
@@ -1826,6 +1840,101 @@ sys.exit(0 if ok else 1)' "$h" || bad "json helper: regen-key did not regenerate
   note "✓" "skills manifest (seeded · follows the kit while untouched · an edited one gains the entry and keeps its own · a present entry stays byte-identical · never reformats or re-modes · JSONC and no python3 warn and print the entry · --check writes nothing · --reset-defaults replaces) and the JSON helper's regen-key and add-item"
 }
 
+# ── Antigravity's grants mirror Claude's ───────────────────────────────────────────────────────
+# One policy, five syntaxes: the grants file holds one command(X) per Bash(X:*) or Bash(X) of Claude's seed,
+# plus the claude -p peer-verb carve-out. Exact Bash(X) forms become prefixes there (allowed-commands.md).
+_grant_set() {  # <file> <claude|agy> -> sorted commands, one per line
+  python3 -c '
+import json, re, sys
+allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
+pat = r"Bash\((.*?)(:\*)?\)" if sys.argv[2] == "claude" else r"command\((.*)\)"
+print("\n".join(sorted(m.group(1) for e in allow for m in [re.fullmatch(pat, e)] if m)))' "$1" "$2"
+}
+antigravity_grants_mirror_claude() {
+  local before=$fail g="$SRC/common/.agents/agent-kit-permissions.json" c="$SRC/common/.claude/settings.json" want got t="$OUT/agm"
+  command -v python3 >/dev/null 2>&1 || { note "-" "antigravity grants: python3 not installed — skipped"; return 0; }
+  want=$({ _grant_set "$c" claude; echo "claude -p"; } | sort); got=$(_grant_set "$g" agy)
+  [ "$want" = "$got" ] || bad "antigravity grants: .agents/agent-kit-permissions.json differs from .claude/settings.json's Bash set plus claude -p: $(diff <(echo "$want") <(echo "$got") | tr '\n' ' ')"
+  # the check must fail when a grant goes missing: drop one and compare again
+  rm -rf "$t"; mkdir -p "$t"
+  grep -v '"command(git push)"\|"command(git status)"' "$g" > "$t/g.json"
+  got=$(_grant_set "$t/g.json" agy)
+  [ "$want" != "$got" ] || bad "antigravity grants: removing a grant went unnoticed by the mirror check"
+  [ "$fail" -eq "$before" ] || return 0
+  note "✓" "antigravity grants equal Claude's Bash grants plus claude -p, and the check notices a missing one"
+}
+
+# ── Antigravity's hook group and grants seed ─────────────────────────────────────────────────
+# hooks.json's agent-kit-permissions group is generated like claudeMdExcludes: rewritten on every install,
+# keeping only the project's `enabled`; every other group is the project's. The grants file is a plain seed.
+_hook_probe() {  # <file> -> "<enabled>|<other groups, comma-joined>|<command>"
+  python3 -c '
+import json, sys
+c = json.load(open(sys.argv[1])); g = c.get("agent-kit-permissions", {})
+cmd = g.get("PreToolUse", [{}])[0].get("hooks", [{}])[0].get("command", "?") if g else "?"
+print("%s|%s|%s" % (json.dumps(g.get("enabled", "-")).strip(chr(34)), ",".join(sorted(k for k in c if k != "agent-kit-permissions")), cmd))' "$1"
+}
+antigravity_hook_and_grants() {
+  local before=$fail out d="$OUT/ah" f="$OUT/ah/.agents/hooks.json" seed="$SRC/common/.agents/hooks.json" want="-||node ../.agent-kit/antigravity/approve.mjs"
+  command -v python3 >/dev/null 2>&1 || { note "-" "antigravity hook: python3 not installed — skipped"; return 0; }
+  rm -rf "$d"; mkdir -p "$d"
+  "$SRC/install.sh" generic "$d" >/dev/null 2>&1 || { bad "antigravity hook: fresh install failed"; return 0; }
+  cmp -s "$seed" "$f" || bad "antigravity hook: a fresh install did not seed .agents/hooks.json"
+  cmp -s "$SRC/common/.agents/agent-kit-permissions.json" "$d/.agents/agent-kit-permissions.json" \
+    || bad "antigravity hook: a fresh install did not seed .agents/agent-kit-permissions.json"
+  [ "$(_hook_probe "$f")" = "$want" ] || bad "antigravity hook: the seed does not run approve.mjs from .agents/"
+
+  # (a) an edited file with a stale group: the group is regenerated, the project's other group and its enabled stay.
+  printf '{\n  "mine": {"PreToolUse": []},\n  "agent-kit-permissions": {"enabled": false, "PreToolUse": []}\n}\n' > "$f"
+  "$SRC/install.sh" generic "$d" --force >/dev/null 2>&1 || { bad "antigravity hook: reinstall (a) failed"; return 0; }
+  [ "$(_hook_probe "$f")" = "false|mine|node ../.agent-kit/antigravity/approve.mjs" ] \
+    || bad "antigravity hook: the group was not regenerated with enabled kept and the project's own group spared: $(_hook_probe "$f")"
+
+  # (b) a second install over its own output changes nothing.
+  cp "$f" "$OUT/ah.before"
+  "$SRC/install.sh" generic "$d" --force >/dev/null 2>&1 || { bad "antigravity hook: reinstall (b) failed"; return 0; }
+  cmp -s "$OUT/ah.before" "$f" || bad "antigravity hook: a reinstall rewrote an already current file"
+
+  # (c) --check writes nothing, and a JSONC file is warned about and left alone.
+  printf '{"agent-kit-permissions": {"PreToolUse": []}}\n' > "$f"; cp "$f" "$OUT/ah.before"
+  "$SRC/install.sh" generic "$d" --force --check >/dev/null 2>&1 || { bad "antigravity hook: --check failed"; return 0; }
+  cmp -s "$OUT/ah.before" "$f" || bad "antigravity hook: --check wrote to hooks.json"
+  printf '{\n  // mine\n  "agent-kit-permissions": {}\n}\n' > "$f"; cp "$f" "$OUT/ah.before"
+  out=$("$SRC/install.sh" generic "$d" --force 2>&1) || { bad "antigravity hook: reinstall (c) failed"; return 0; }
+  grep -q 'antigravity: could not merge — .agents/hooks.json' <<<"$out" \
+    || bad "antigravity hook: a commented hooks.json drew no warning"
+  cmp -s "$OUT/ah.before" "$f" || bad "antigravity hook: a commented hooks.json was rewritten"
+
+  # (c2) a one-line and a minified file reach a fixed point: the second and third installs are byte-identical.
+  printf '{"agent-kit-permissions": {"PreToolUse": []}}\n' > "$f"
+  "$SRC/install.sh" generic "$d" --force >/dev/null 2>&1; cp "$f" "$OUT/ah.before"
+  "$SRC/install.sh" generic "$d" --force >/dev/null 2>&1
+  cmp -s "$OUT/ah.before" "$f" || bad "antigravity hook: a one-line hooks.json was rewritten by a reinstall over its own output"
+  printf '{"mine":{"x":1},"agent-kit-permissions":{"enabled":false,"PreToolUse":[]}}\n' > "$f"
+  "$SRC/install.sh" generic "$d" --force >/dev/null 2>&1; cp "$f" "$OUT/ah.before"
+  "$SRC/install.sh" generic "$d" --force >/dev/null 2>&1
+  cmp -s "$OUT/ah.before" "$f" || bad "antigravity hook: a minified two-group hooks.json was rewritten by a reinstall over its own output"
+  [ "$(_hook_probe "$f")" = "false|mine|node ../.agent-kit/antigravity/approve.mjs" ] || bad "antigravity hook: the minified file lost its enabled or its own group"
+
+  # (d) --reset-defaults replaces the file, so a project's own group is lost, and the group is back.
+  printf '{"mine": {}, "agent-kit-permissions": {"enabled": false}}\n' > "$f"
+  "$SRC/install.sh" generic "$d" --force --reset-defaults >/dev/null 2>&1 || { bad "antigravity hook: reset failed"; return 0; }
+  cmp -s "$seed" "$f" || bad "antigravity hook: --reset-defaults did not replace hooks.json with the seed"
+
+  # (e) a project's own group and an edited grants file both survive a normal install.
+  printf '{"mine": {"PreToolUse": []}}\n' > "$f"
+  printf '{"permissions": {"allow": ["command(make)"]}}\n' > "$d/.agents/agent-kit-permissions.json"
+  "$SRC/install.sh" generic "$d" --force >/dev/null 2>&1 || { bad "antigravity hook: reinstall (e) failed"; return 0; }
+  [ "$(_hook_probe "$f")" = "-|mine|node ../.agent-kit/antigravity/approve.mjs" ] || bad "antigravity hook: a file with only the project's group did not gain the kit group"
+  grep -q 'command(make)' "$d/.agents/agent-kit-permissions.json" || bad "antigravity hook: an edited grants file was overwritten"
+  "$SRC/install.sh" generic "$d" --force --reset-defaults >/dev/null 2>&1 || { bad "antigravity hook: reset (e) failed"; return 0; }
+  cmp -s "$SRC/common/.agents/agent-kit-permissions.json" "$d/.agents/agent-kit-permissions.json" \
+    || bad "antigravity hook: --reset-defaults did not replace the grants file"
+
+  [ "$fail" -eq "$before" ] || return 0
+  note "✓" "antigravity hook and grants (seeded · the group regenerated into an edited file, enabled and the project's groups kept · idempotent · --check writes nothing · JSONC warned · --reset-defaults replaces)"
+}
+
 # claudeMdExcludes of a Claude settings file, one entry per line (nothing when absent); fails when the
 # file is not a JSON object. utf-8-sig, so a BOM'd file parses.
 _claude_excludes() {  # <file>
@@ -2221,6 +2330,9 @@ foreign_instructions_report() {
     || bad "foreign report: the vscode .claude/rules/ warning did not print"
   grep -qF '  ⚠ cursor: still loads AGENTS.md — Cursor has no setting to turn it off' <<<"$out" \
     || bad "foreign report: the cursor warning did not print"
+  grep -qF '  ⚠ antigravity: still loads AGENTS.md — Antigravity has no setting to turn it off' <<<"$out" \
+    || bad "foreign report: the antigravity warning did not print"
+  if grep -q 'GEMINI.md' <<<"$out"; then bad "foreign report: GEMINI.md appeared though the project has none"; fi
 
   # (b) only CLAUDE.md: no cursor warning, no rules warning, no codex line.
   d="$OUT/report-claude-only"; rm -rf "$d"; mkdir -p "$d"
@@ -2231,6 +2343,7 @@ foreign_instructions_report() {
     bad "foreign report: a project with no .claude/rules/ still drew the vscode rules warning"
   fi
   if grep -q 'codex:' <<<"$out"; then bad "foreign report: a project with no AGENTS.md still drew a codex line"; fi
+  if grep -q 'antigravity:' <<<"$out"; then bad "foreign report: a project with only CLAUDE.md drew an antigravity line"; fi
   grep -qF '  claude: skips CLAUDE.md (claudeMdExcludes)' <<<"$out" \
     || bad "foreign report: the claude line did not name the one existing foreign file"
   grep -qF '  vscode: skips CLAUDE.md (chat.useClaudeMdFile: false)' <<<"$out" \
@@ -2239,9 +2352,9 @@ foreign_instructions_report() {
   # (c) none of the three: the "none" line, and no ⚠ report line.
   d="$OUT/report-none"; rm -rf "$d"; mkdir -p "$d"
   out=$("$SRC/install.sh" generic "$d" 2>&1) || { bad "foreign report: install (c) failed"; return 0; }
-  grep -qF 'foreign instruction files: none (no root CLAUDE.md, AGENTS.md or .claude/rules/)' <<<"$out" \
+  grep -qF 'foreign instruction files: none (no root CLAUDE.md, AGENTS.md, GEMINI.md or .claude/rules/)' <<<"$out" \
     || bad "foreign report: the none-exist line did not print"
-  if grep -qE '⚠ (vscode: still loads|claude: still loads|codex:|cursor:)' <<<"$out"; then
+  if grep -qE '⚠ (vscode: still loads|claude: still loads|codex:|cursor:|antigravity:)' <<<"$out"; then
     bad "foreign report: a project with none of the three foreign files still drew a ⚠ report line"
   fi
 
@@ -2297,6 +2410,27 @@ foreign_instructions_report() {
   grep -qF '  ⚠ codex: .codex/config.toml is project-owned — Codex skips AGENTS.md only if it sets project_doc_max_bytes = 0' <<<"$out" \
     || bad "foreign report: a project-owned config.toml drew no ⚠ codex line"
 
+  # (h) Antigravity's own files, one case per kind: only the antigravity line names them, and no other
+  #     tool's line mentions GEMINI.md. The kit's own marked rule files never count.
+  d="$OUT/report-gemini"; rm -rf "$d"; mkdir -p "$d"
+  printf '# Gemini\n' > "$d/GEMINI.md"
+  out=$("$SRC/install.sh" generic "$d" 2>&1) || { bad "foreign report: install (h) failed"; return 0; }
+  grep -qF '  ⚠ antigravity: still loads GEMINI.md — Antigravity has no setting to turn it off' <<<"$out" \
+    || bad "foreign report: a root GEMINI.md drew no antigravity line"
+  if grep -E '^    (⚠ )?(claude|codex|vscode|cursor):' <<<"$out" | grep -q 'GEMINI.md'; then bad "foreign report: GEMINI.md leaked into another tool's line"; fi
+  if grep -qE '^    (⚠ )?(claude|codex|vscode|cursor):' <<<"$out"; then bad "foreign report: a GEMINI.md-only project drew another tool's line"; fi
+  d="$OUT/report-agy-files"; rm -rf "$d"; mkdir -p "$d/.agents/rules" "$d/.agent/rules"
+  printf '# a\n' > "$d/.agents/AGENTS.md"; printf '# g\n' > "$d/.agents/GEMINI.md"; printf '# m\n' > "$d/.agents/rules/mine.md"
+  out=$("$SRC/install.sh" generic "$d" 2>&1) || { bad "foreign report: install (h2) failed"; return 0; }
+  grep -qF '  ⚠ antigravity: still loads .agents/AGENTS.md, .agents/GEMINI.md, .agent/rules/, .agents/rules/*.md — Antigravity has no setting to turn it off' <<<"$out" \
+    || bad "foreign report: the antigravity line did not name each .agents/ and .agent/ kind"
+  d="$OUT/report-agy-marked"; rm -rf "$d"; mkdir -p "$d"
+  out=$("$SRC/install.sh" generic "$d" 2>&1) || { bad "foreign report: install (h3) failed"; return 0; }
+  if grep -q 'antigravity:' <<<"$out"; then bad "foreign report: the kit's own marked rule files drew an antigravity line"; fi
+  out=$("$SRC/install.sh" generic "$d" --force 2>&1) || { bad "foreign report: reinstall (h3) failed"; return 0; }
+  grep -q 'foreign instruction files: none' <<<"$out" \
+    || bad "foreign report: a reinstall over the kit's own rule files was not 'none'"
+
   # (g) --check on a fixture with foreign files prints the [check] header and writes nothing.
   d="$OUT/report-check"; rm -rf "$d"; mkdir -p "$d"
   printf '# Team rules\n' > "$d/CLAUDE.md"
@@ -2307,7 +2441,7 @@ foreign_instructions_report() {
     || bad "foreign report: --check wrote into a fresh target"
 
   [ "$fail" -eq "$before" ] || return 0
-  note "✓" "per-tool foreign-instructions report (names existing files only · claude/codex/vscode/cursor levers checked truthfully · codex project-owned despite a textually-intact key · none-exist and only-one-file shapes correct · mixed vscode overrides split correctly between the skip line and per-file warnings, both directions · --check previews, writes nothing)"
+  note "✓" "per-tool foreign-instructions report (names existing files only · claude/codex/vscode/cursor levers checked truthfully · antigravity's files named per kind, GEMINI.md only there, the kit's own rule files never counted · codex project-owned despite a textually-intact key · none-exist and only-one-file shapes correct · mixed vscode overrides split correctly between the skip line and per-file warnings, both directions · --check previews, writes nothing)"
 }
 
 # Extracts one TOML top-level value as raw text (strings verbatim, else str()) via tomllib — the same
@@ -2624,6 +2758,8 @@ messaging_doc_coverage
 vscode_chat_keys
 antigravity_rules
 agents_skills_merge
+antigravity_hook_and_grants
+antigravity_grants_mirror_claude
 claude_md_excludes
 foreign_instructions_report
 codex_config_toml
@@ -2640,6 +2776,7 @@ ships_only_what_is_tracked common stacks
 root_stays_uninstalled
 plan_lint_gate
 session_port_gate
+approve_gate
 skill_scripts_are_granted
 
 # ── the overlay's own checks ─────────────────────────────────────────────────────────────────

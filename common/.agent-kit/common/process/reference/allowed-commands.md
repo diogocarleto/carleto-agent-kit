@@ -2,7 +2,7 @@
 
 This is the **harness-agnostic policy** for the agent's command/tool permissions: *what* is granted,
 *why it's safe*, and *how to apply it per platform*. Permissions themselves are **platform-specific**
-(Claude, Codex, Cursor, and VS Code Copilot each store them differently) — this doc is the single agnostic layer over
+(Claude, Codex, Cursor, VS Code Copilot, and Antigravity each store them differently) — this doc is the single agnostic layer over
 them. For the mechanics of writing commands that match a grant (and avoid prompts), see `shell-hygiene.md`.
 
 ## Where the allowlist lives, per platform
@@ -13,6 +13,7 @@ them. For the mechanics of writing commands that match a grant (and avoid prompt
 | **Codex CLI** | execpolicy `.rules` — **project** `.codex/rules/*.rules` + **user** `~/.codex/rules/*.rules` (`prefix_rule(pattern=[…], decision="allow")`). Codex auto-appends approvals to the user file. | **Yes** (committed) — but the **project** file loads **only when the project is trusted** in `~/.codex/config.toml` (`[projects."<abs>"] trust_level = "trusted"`) | Kit ships `common/.codex/rules/default.rules` → **seeded if absent**; `--reset-defaults` refreshes it. Validate with `codex execpolicy check --rules <file> <cmd>`. (`~/.codex/config.toml` still holds per-project trust + sandbox/approval; peer-dispatch network is in `/peer-dispatch`.) |
 | **Cursor** (IDE agent) | `.cursor/permissions.json` (`autoRun.allow_instructions` / `block_instructions`, plain-English) | **Yes** (committed) — merges with `~/.cursor/permissions.json`; a team-dashboard config overrides both | Kit ships `common/.cursor/permissions.json` → **seeded if absent**; `--reset-defaults` refreshes it. ⚠ Heuristic, "not a security boundary"; only effective under the **Auto-review** run mode. **Not** read by Cursor CLI (uses `.cursor/cli.json` with structured `Shell(...)` tokens) or cloud agents (use `.cursor/hooks.json` `beforeShellExecution`) — add those if you need CLI/cloud enforcement. |
 | **VS Code Copilot** | `.vscode/settings.json` (`chat.tools.terminal.autoApprove`, per-command prefix/regex → allow, deny, or manual) | **Yes** (committed) | Kit ships `common/.vscode/settings.json` → **seeded if absent** (⚠ a project usually already has a `.vscode/settings.json` — kept intact, so the kit's grants don't land until merged in); `--reset-defaults` refreshes it. Also sets `chat.useClaudeMdFile:false` and `chat.useAgentsMdFile:false` so the generated `.github/copilot-instructions.md` is the single always-on source. |
+| **Antigravity** | project `.agents/agent-kit-permissions.json` (`command(<prefix>)`, word by word), applied by the `.agents/hooks.json` `PreToolUse` hook running `.agent-kit/antigravity/approve.mjs` | **Yes** (committed) — **trusted folders only** (the hook is a workspace hook, which Antigravity's trust prompt gates) | Kit ships both → **seeded if absent**; `--reset-defaults` refreshes them. The hook's `agent-kit-permissions` group is regenerated on every install, keeping the project's `enabled`; its other groups are the project's. Antigravity has no documented project-level grants file, so the hook is the project lever; user-level grants live in `~/.gemini/…`. |
 | **Local models (LM Studio)** | the harness they run under | — | A local model under `codex --oss --local-provider lmstudio` inherits Codex's own approvals and, in a trusted project, `.codex/config.toml`'s `developer_instructions`; no separate store. It can be a model *behind* a harness, the **orchestrator**, or a **peer** (see `/peer-dispatch`). |
 
 > **Trust gate (Codex):** a project's `.codex/rules/` is only loaded if the project is trusted — add
@@ -43,13 +44,18 @@ them. For the mechanics of writing commands that match a grant (and avoid prompt
   side effects). Kept because the kit targets solo repos the author controls and the friction-free loop
   is worth it. **Don't** copy these into a multi-contributor repo without thought — the one judgment call
   when propagating.
-- **Peer-dispatch verbs** — `codex exec` on all four surfaces; `claude -p` on Codex/Cursor/VS Code (Claude
+- **Peer-dispatch verbs** — `codex exec` on all five surfaces; `claude -p` on Codex/Cursor/VS Code/Antigravity (Claude
   reaches a Claude peer with its native `Agent` tool, so it needs no `claude:*` grant). Granted because
   `/peer-dispatch` is **opt-in** and its output passes the normal review + test gate. ⚠ They do spawn a
   *writing* agent: `codex exec -s workspace-write` confines writes to `[workdir, /tmp, $TMPDIR]` and ignores
   `trust_level` (that gates the interactive dialog only), and a `claude -p` peer writes nothing without
   `--permission-mode acceptEdits`. Codex's `prefix_rule` matches an ordered token prefix, so `-p` must stay
   immediately after `claude`.
+- **Antigravity's form** — `command(X)` is a word-by-word **prefix**, so Claude's exact `Bash(X)` grants
+  (`codex --version`, `java -version`, `jobs`, `wait`) become prefixes there and also cover `X` with more
+  arguments. `approve.mjs` is deliberately conservative: it refuses any command with a redirection,
+  substitution, expansion, brace, newline or lone `&`, so `npm test 2>&1 | tail` prompts where Claude's
+  grant would not. Every segment of an `&&`, `||`, `;` or `|` chain must be granted.
 - **Docker** — read-only/benign only: `docker info`, `docker version`, `docker wait` (block on a
   container's exit — used by local test-infra scripts), plus `docker ps` (Codex needs the explicit rule;
   Claude auto-approves it). `docker compose:*` / `docker exec` are **not** baseline (they mutate / exec).
