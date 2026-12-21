@@ -21,7 +21,7 @@ cd carleto-agent-kit
 
 | Term | Means |
 |---|---|
-| **Harness** | An agent tool the kit installs into: Claude Code, Codex CLI, Cursor, VS Code Copilot. |
+| **Harness** | An agent tool the kit installs into: Claude Code, Codex CLI, Cursor (now the Grok Build app), VS Code Copilot. |
 | **Stack** | One directory under `stacks/` of convention docs for a tech stack, declared by its `stack.yml`. An install is `common/` plus exactly one stack. |
 | **Stacks root** | A directory holding stacks as `<dir>/<stack>/stack.yml`. The kit's `stacks/` is one; `--stacks <dir>` adds yours. |
 | **Seed** | A file the kit copies into your project once and you may then edit: permissions, the Claude entrypoint, `context/`. Refreshed only while untouched. |
