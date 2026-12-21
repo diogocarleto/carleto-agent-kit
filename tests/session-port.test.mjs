@@ -516,6 +516,150 @@ function codexDrift() {
   check(r4.code === 0 && json(r4).length === 1 && errLines.length === 4 && errLines[3] === "skipped codex: … and 1 more", `codex list: 3 skip lines then a count — ${r4.err}`);
 }
 
+// ── Cursor fixtures ──────────────────────────────────────────────────────────────────────────
+
+const slug = (p) => p.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+const cu = (text) => ({ role: "user", message: { content: [{ type: "text", text }] } });
+const ca = (...content) => ({ role: "assistant", message: { content: content.map((c) => (typeof c === "string" ? { type: "text", text: c } : c)) } });
+const cq = (q, at = "Monday, Dec 1, 2026, 10:00 AM (UTC-3)") => cu(`<timestamp>${at}</timestamp>\n<user_query>\n${q}\n</user_query>`);
+const ct = (name, input) => ({ type: "tool_use", name, input });
+const ended = (status = "success") => ({ type: "turn_ended", status });
+
+// <home>/.cursor/projects/<slug of folder>/agent-transcripts/<id>/<id>.jsonl, aged `age` seconds.
+function cursorFile(w, folder, id, records, { age = 3600, raw } = {}) {
+  const dir = path.join(w.home, ".cursor", "projects", slug(folder), "agent-transcripts", id);
+  const file = path.join(dir, `${id}.jsonl`);
+  writeFile(file, raw ?? records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  setAge(file, age);
+  return file;
+}
+
+function cursorList() {
+  const w = world();
+  const p = w.proj;
+  cursorFile(w, p, "k1", [cq("First K1"), ca("ok"), ended()], { age: 3600 });
+  cursorFile(w, path.join(p, "pkg"), "k2", [cq("Prompt in a subfolder"), ca("ok")], { age: 7200 });
+  cursorFile(w, path.join(p, "pkg", "a", "b"), "k3", [cq("Three levels down")], { age: 5400 });
+  cursorFile(w, path.join(p, "pkg", "a", "b", "c"), "deep", [cq("Four levels down")], { age: 30 });
+  fs.mkdirSync(path.join(p, "pkg", "a", "b", "c"), { recursive: true });
+  cursorFile(w, w.lab, "lab1", [cq("Sibling project")], { age: 30 });
+  cursorFile(w, w.other, "oth", [cq("Another project")], { age: 30 });
+  // a slug that merely starts with the root's, and an unrelated one
+  cursorFile(w, p + "-extra", "pre", [cq("Prefix only")], { age: 30 });
+  // subagents/ and compaction/ hold no sessions of their own
+  writeFile(path.join(w.home, ".cursor", "projects", slug(p), "agent-transcripts", "k1", "subagents", "s1.jsonl"), JSON.stringify(cq("Subagent task")) + "\n");
+  writeFile(path.join(w.home, ".cursor", "projects", slug(p), "agent-transcripts", "k1", "compaction", "c1.jsonl"), JSON.stringify(cq("Raw replay")) + "\n");
+  // nothing to port: left out silently
+  cursorFile(w, p, "empty", null, { age: 30, raw: "" });
+  cursorFile(w, p, "oneline", null, { age: 30, raw: '{"role":"user","mess' });
+  cursorFile(w, p, "assistantonly", [ca("hi"), ended()], { age: 30 });
+  cursorFile(w, p, "turnsonly", [ended(), ended("error")], { age: 30 });
+  const before = snapshot(path.join(w.home, ".cursor"));
+  const r = run(w, ["list", "--json"]);
+  check(r.code === 0 && r.err === "", `cursor list: exit ${r.code}, stderr "${r.err}"`);
+  const rows = json(r);
+  check(rows.map((x) => x.id).join() === "k1,k3,k2", `cursor list: ids ${rows.map((x) => x.id)}`);
+  check(rows.every((x) => x.harness === "cursor"), "cursor list: harness");
+  check(rows[0].title === "First K1" && rows[0].firstPrompt === "First K1", `cursor list: title is the unwrapped prompt, got "${rows[0].title}"`);
+  check(snapshot(path.join(w.home, ".cursor")) === before, "cursor list: wrote into the transcripts");
+  // a subfolder as the cwd still finds the project's sessions through the root's .agent-kit
+  check(json(run(w, ["list", "--json"], { cwd: path.join(p, "pkg") })).length === 3, "cursor list: from a subfolder");
+
+  const s = world();
+  fs.mkdirSync(path.join(s.lab, ".agent-kit"), { recursive: true });
+  cursorFile(s, s.lab, "labonly", [cq("Lab session")]);
+  cursorFile(s, s.proj, "projonly", [cq("Proj session")]);
+  const labRows = json(run(s, ["list", "--json"], { cwd: s.lab }));
+  check(labRows.map((x) => x.id).join() === "labonly", `cursor list: proj-lab is not proj and proj is not proj-lab — ${labRows.map((x) => x.id)}`);
+  const slugRule = slug("/var/folders/__/4yvhAB/T/0f-1") === "var-folders-4yvhAB-T-0f-1" && slug("/Users/u/projects/x") === "Users-u-projects-x";
+  check(slugRule, "cursor list: slug rule");
+}
+
+function cursorDigest() {
+  const w = world();
+  const p = w.proj;
+  const longOut = "x";
+  const recs = [
+    cu("<timestamp>Monday, Dec 1, 2026, 10:00 AM (UTC-3)</timestamp>\n<attached_files>\nINJECTED-A\n</attached_files>\n<git_status>\nINJECTED-B\n</git_status>\n<user_query>\nFirst <b>prompt</b> with a tag\n</user_query>"),
+    ca("Looking.", ct("Read", { path: path.join(p, "src", "a.txt") }), ct("Shell", { command: "ls -la\nsecond line", description: "list" }),
+      ct("Grep", { pattern: "needle" }), ct("Glob", { glob_pattern: "**/*.md" }), ct("TodoWrite", { merge: true, todos: [] })),
+    ca(ct("StrReplace", { path: path.join(p, "src", "a.txt"), old_string: "a", new_string: "b" }), ct("Write", { path: path.join(p, "src", "b.txt"), contents: "x" }),
+      ct("Delete", { path: path.join(p, "src", "old.txt") }), ct("Write", { path: path.join(w.other, "z.txt"), contents: "x" }), ct("Read", { path: path.join(p, "src", "r.txt") })),
+    cu("<timestamp>Monday, Dec 1, 2026, 10:05 AM (UTC-3)</timestamp>\n<image_files>\nimg.png\n</image_files>\n<user_query>\nSecond prompt\n</user_query>"),
+    cu("<agent_skills>\nSKILL-TEXT\n</agent_skills>"),
+    cu("Plain text prompt, no wrapper"),
+    { role: "assistant", message: { content: "not an array" } },
+    ca("Done."),
+    ended(),
+  ];
+  const lines = recs.map((r) => JSON.stringify(r));
+  lines.splice(3, 0, "{ not json");
+  cursorFile(w, p, "dg", null, { raw: lines.join("\n") + "\n" });
+  // a record that parses and maps nothing is ignored, not counted
+  writeFile(path.join(w.home, ".cursor", "projects", slug(p), "agent-transcripts", "dg", "subagents", "s1.jsonl"), "{}\n");
+  writeFile(path.join(w.home, ".cursor", "projects", slug(p), "agent-transcripts", "dg", "subagents", "s2.jsonl"), "{}\n");
+  cursorFile(w, p, "tags", [
+    cu('<agent-skills>HYPH</agent-skills>\n<user_query>real one</user_query>'),
+    cu('<dyn_tool-2 kind="x" n=\'3\'>ATTR</dyn_tool-2>\n<Upper_Case>UP</Upper_Case>\n<user_query>second</user_query>'),
+    cu("<attached_files>\nUNCLOSED, swallows the rest\nand the next words"),
+    ca("ok"), ended()]);
+  cursorFile(w, p, "crlf", null, { raw: [cq("Windows prompt"), ca("Fine."), ended()].map((r) => JSON.stringify(r)).join("\r\n") + "\r\n" });
+  cursorFile(w, p, "calm", [cq("Hello"), ca("Done."), ended()]);
+  cursorFile(w, p, "userlast", [cq("Hello"), ca("Working"), cq("Another one")]);
+  cursorFile(w, p, "errend", [cq("Hello"), ca("Working", ct("Shell", { command: "x" })), ended("error")]);
+  cursorFile(w, p, "okend", [cq("Hello"), ca("Working", ct("Shell", { command: "x" })), ended("success")]);
+
+  const r = run(w, ["digest", "cursor", "dg"]);
+  check(r.code === 0, `cursor digest: exit ${r.code} — ${r.err}`);
+  const out = r.out;
+  check(out.startsWith("# Digest — cursor session dg\n"), "cursor digest: title line");
+  check(out.split("\n")[1] === `Folder: ${p} · Branch: unknown · Started: Monday, Dec 1, 2026, 10:00 AM (UTC-3) · Last activity: ${/Last activity: (\S+) ·/.exec(out)?.[1]} · Ended mid-turn: no`,
+    `cursor digest: header line\n${out.split("\n")[1]}`);
+  const s = sections(out);
+  check(s["First prompts"] === "1. First <b>prompt</b> with a tag\n2. Second prompt\n3. Plain text prompt, no wrapper", `cursor digest: first prompts\n${s["First prompts"]}`);
+  check(!/INJECTED-|SKILL-TEXT|<user_query>|<timestamp>|<image_files>/.test(out), "cursor digest: wrapper text leaked");
+  const turns = s["Latest turns"];
+  for (const want of ["- **tool**: Read: " + path.join(p, "src", "a.txt"), "- **tool**: Shell: ls -la", "- **tool**: Grep: needle", "- **tool**: Glob: **/*.md",
+    '- **tool**: TodoWrite: {"merge":true,"todos":[]}', "- **assistant**: Done."]) check(turns.includes(want), `cursor digest: line "${want}"\n${turns}`);
+  check(!turns.includes("second line"), "cursor digest: a command target is its first line");
+  check(s["Files touched"] === ["- src/a.txt", "- src/b.txt", "- src/old.txt", `- ${path.join(w.other, "z.txt")}`].join("\n"), `cursor digest: files\n${s["Files touched"]}`);
+  const d = droppedOf(out);
+  check(d.injected === 3 && d.images === 1 && d["tool-output-not-recorded"] === 10 && d.malformed === 2 && d.subagent === 2, `cursor digest: dropped ${JSON.stringify(d)}`);
+  check(!("cut" in d) && !("over-budget" in d), "cursor digest: nothing cut under the default budget");
+  const mid = (id) => /Ended mid-turn: (yes|no)\n/.exec(run(w, ["digest", "cursor", id]).out)?.[1];
+  check(mid("calm") === "no", "cursor digest: assistant last → not mid-turn");
+  check(mid("userlast") === "yes", "cursor digest: a user record last → mid-turn");
+  check(mid("errend") === "yes", "cursor digest: turn_ended error after the last role record → mid-turn");
+  check(mid("okend") === "no", "cursor digest: turn_ended success → not mid-turn");
+  check(mid("dg") === "no", "cursor digest: a malformed record between is not a role record");
+  const t = run(w, ["digest", "cursor", "tags"]);
+  check(t.code === 0 && sections(t.out)["First prompts"] === "1. real one\n2. second", `cursor digest: hyphenated, attributed and upper-case tags unwrap — ${t.err}\n${sections(t.out)["First prompts"]}`);
+  check(!/HYPH|ATTR|UP\b|UNCLOSED|<agent-skills>/.test(t.out) && droppedOf(t.out).injected === 4, `cursor digest: wrapper text leaked or miscounted ${JSON.stringify(droppedOf(t.out))}`);
+  check(!/Latest turns[\s\S]*UNCLOSED/.test(t.out), "cursor digest: an unclosed leading tag yields no event");
+  const c = run(w, ["digest", "cursor", "crlf"]);
+  check(c.code === 0 && sections(c.out)["First prompts"] === "1. Windows prompt" && !("malformed" in droppedOf(c.out)), `cursor digest: CRLF lines — ${c.err}`);
+  check(run(w, ["digest", "cursor", "nope"]).code === 2, "cursor digest: unknown id → exit 2");
+}
+
+function cursorDrift() {
+  const cases = [
+    ["garbage", "no line parses to a record", { raw: "{ nope\nnope too\n" }],
+    ["norole", "no record carries a role with array message content, and none is a turn_ended", { records: [{ kind: "x", data: 1 }, { kind: "y" }] }],
+    ["noquery", "user records carry no <user_query> and no plain-text prompt", { records: [cu("<attached_files>x</attached_files>"), cu("<agent-skills>y</agent-skills>"), ca("hi"), ended()] }],
+    ["nocontent", "role records carry no array message content", { records: [{ role: "user", message: { text: "Hi" } }, { role: "assistant", message: { content: "s" } }, ended()] }],
+  ];
+  for (const [id, why, own] of cases) {
+    const w = world();
+    cursorFile(w, w.proj, id, own.records ?? null, { raw: own.raw });
+    cursorFile(w, w.proj, "fine", [cq("Fine one"), ca("ok")]);
+    const r = run(w, ["list", "--json"]);
+    check(r.code === 0 && json(r).map((x) => x.id).join() === "fine", `cursor drift ${id}: the readable session is still listed — ${r.out}`);
+    check(new RegExp(`skipped cursor \\S*${id}\\.jsonl: ${why}`).test(r.err), `cursor drift ${id}: reported by list — ${r.err}`);
+    const d = run(w, ["digest", "cursor", id]);
+    check(d.code === 3 && d.err.includes(`${id}.jsonl`) && d.err.includes(why) && /line \d+/.test(d.err), `cursor drift ${id}: digest exit ${d.code}, stderr "${d.err}"`);
+  }
+}
+
 function loadCases() {
   const w = world();
   const dir = path.join(w.proj, ".agent-kit-local", "sessions");
@@ -581,6 +725,9 @@ try {
   codexList();
   codexDigest();
   codexDrift();
+  cursorList();
+  cursorDigest();
+  cursorDrift();
   loadCases();
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
