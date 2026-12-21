@@ -1252,6 +1252,18 @@ plan_lint_gate() {
   note "✓" "plan-lint.mjs finds every phase, scores it, and passes TEMPLATE.md"
 }
 
+# ── sessions.mjs reader gate ─────────────────────────────────────────────────────────────────
+# /session-port parses each tool's undocumented transcripts; a reader drift drops turns or ports the wrong
+# session silently. Hermetic (synthetic fixtures under a temp HOME, an explicit env for every child).
+session_port_gate() {
+  local before=$fail
+  command -v node >/dev/null 2>&1 || { note "-" "session-port: node not installed — skipped"; return 0; }
+  node "$SRC/tests/session-port.test.mjs" >"$OUT/session-port-test.log" 2>&1 \
+    || bad "sessions.mjs: test failed — $(tr '\n' ' ' <"$OUT/session-port-test.log")"
+  [ "$fail" -eq "$before" ] || return 0
+  note "✓" "sessions.mjs lists, digests and loads sessions within budget, and fails loudly on an unknown format"
+}
+
 # ── the parity gate's enumeration ────────────────────────────────────────────────────────────
 # validate-skills names the kit's skills instead of globbing them, and that is deliberate: in a
 # consumer .claude/skills/ also holds personal and project-authored skills, which the kit has no say
@@ -2394,6 +2406,7 @@ decision_hook_is_wired
 ships_only_what_is_tracked common stacks
 root_stays_uninstalled
 plan_lint_gate
+session_port_gate
 
 # ── the overlay's own checks ─────────────────────────────────────────────────────────────────
 # Sourced, not executed, so a hook shares this shell: note, bad, $fail, $SRC, $OUT, $ONLY, $OVERLAY and
