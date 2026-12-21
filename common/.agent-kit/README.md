@@ -5,8 +5,8 @@ and templates that drive Claude Code, Codex CLI, Cursor, and VS Code Copilot on 
 across every project** that adopts the kit — only the *files inside* the convention folders differ per stack.
 
 Project-specific, live-edited context lives next to it in **`.agent-kit-local/`** — the always-on
-`context/` tier (`architecture.md`, `build-commands.md`), plus module memory, planning, and
-`structure.yml`. The split is deliberate:
+`context/` tier (`architecture.md`, `build-commands.md`), plus module memory, planning,
+`structure.yml`, and temporary `/session-port` handoffs in `sessions/`. The split is deliberate:
 
 ```
 .agent-kit/         kit-owned, vendored      →  wiped and rebuilt on every install — never edit here
@@ -166,6 +166,7 @@ session carries no convention bodies.
   planning/  README.md TEMPLATE.md IDEA-TEMPLATE.md DIAGRAMS.md
              ADR-TEMPLATE.md RFC-TEMPLATE.md
                                           planning workflow + templates + plan-diagram triggers/contracts
+  sessions/  sessions.mjs readers/   the /session-port reader — run by its skill, never read as context
   structure.template.yml
 ```
 

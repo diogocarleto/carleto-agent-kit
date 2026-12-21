@@ -8,6 +8,7 @@
       "Allow mongosh commands",
       "Allow running the kit's UI detector: node .agent-kit/ui/detect.mjs ...",
       "Allow running the kit's plan linter: node .agent-kit/planning/plan-lint.mjs ...",
+      "Allow running the kit's session porter: node .agent-kit/sessions/sessions.mjs ...",
       "Allow read-only inspection commands: ls, cat, grep, rg, find, head, tail, wc, sed -n, javap, jar tf, unzip -l, unzip -p, xmllint",
       "Allow read-only git commands: status, diff, log, show, rev-parse, rev-list, branch, ls-tree, check-ignore, stash list",
       "Allow git add, git commit, git tag, git mv, and git restore",

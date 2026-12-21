@@ -1264,6 +1264,29 @@ session_port_gate() {
   note "✓" "sessions.mjs lists, digests and loads sessions within budget, and fails loudly on an unknown format"
 }
 
+# ── every script a skill runs is granted in all four seeds ───────────────────────────────────
+# A skill that runs `node .agent-kit/<dir>/<x>.mjs` prompts on every call in a project whose seeds lack the
+# grant, and the four permission files are one policy in four syntaxes, so one missed seed is a harness that
+# prompts alone. Read both mirrors' skills, so a script named in only one still has to be granted.
+skill_scripts_are_granted() {
+  local before=$fail scripts p s
+  scripts=$(cat "$SRC"/common/.claude/skills/*/SKILL.md "$SRC"/common/.codex/skills/*/SKILL.md 2>/dev/null \
+    | grep -oE "node \.agent-kit/[^ \`'\"]+\.mjs" | sed 's/^node //' | sort -u || true)
+  [ -n "$scripts" ] || { bad "skill_scripts_are_granted: no skill names a node script — the check did not run"; return 0; }
+  for p in $scripts; do
+    s="$SRC/common/.claude/settings.json"
+    grep -qF "\"Bash(node $p:*)\"" "$s" || bad "skill script $p has no grant in .claude/settings.json"
+    s="$SRC/common/.codex/rules/default.rules"
+    grep -qF "prefix_rule(pattern=[\"node\", \"$p\"]" "$s" || bad "skill script $p has no grant in .codex/rules/default.rules"
+    s="$SRC/common/.cursor/permissions.json"
+    grep -qF "node $p" "$s" || bad "skill script $p has no grant in .cursor/permissions.json"
+    s="$SRC/common/.vscode/settings.json"
+    grep -qF "\"node $p\": true" "$s" || bad "skill script $p has no grant in .vscode/settings.json"
+  done
+  [ "$fail" -eq "$before" ] || return 0
+  note "✓" "every node script a skill runs is granted in all four permission seeds"
+}
+
 # ── the parity gate's enumeration ────────────────────────────────────────────────────────────
 # validate-skills names the kit's skills instead of globbing them, and that is deliberate: in a
 # consumer .claude/skills/ also holds personal and project-authored skills, which the kit has no say
@@ -2407,6 +2430,7 @@ ships_only_what_is_tracked common stacks
 root_stays_uninstalled
 plan_lint_gate
 session_port_gate
+skill_scripts_are_granted
 
 # ── the overlay's own checks ─────────────────────────────────────────────────────────────────
 # Sourced, not executed, so a hook shares this shell: note, bad, $fail, $SRC, $OUT, $ONLY, $OVERLAY and

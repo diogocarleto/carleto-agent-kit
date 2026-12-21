@@ -35,8 +35,9 @@ them. For the mechanics of writing commands that match a grant (and avoid prompt
   general-purpose)`, `Skill(...)`: spawn the kit's agents / load skills. No exec risk.
 - **Build & dev** — one grant per mainstream toolchain, so the seed fits whatever stack is installed:
   `mvn:*`, `jshell:*`, `npm:*`, `pnpm:*`, `yarn:*`, `go:*`, `cargo:*`, `uv:*`, `pytest:*`, `dotnet:*`,
-  `mongosh:*`, `node .agent-kit/ui/detect.mjs:*` (the kit's `/ui-detect` runner), and
-  `node .agent-kit/planning/plan-lint.mjs:*` (the plan Complexity gate). A grant for a tool
+  `mongosh:*`, `node .agent-kit/ui/detect.mjs:*` (the kit's `/ui-detect` runner),
+  `node .agent-kit/planning/plan-lint.mjs:*` (the plan Complexity gate), and
+  `node .agent-kit/sessions/sessions.mjs:*` (the `/session-port` reader). A grant for a tool
   the project doesn't have costs nothing; the alternative is a prompt on every build in a non-JVM repo.
 - **Powerful-but-deliberate** — `git add|commit|tag|mv|restore:*`, `mvn:*`: these mutate (commits, build
   side effects). Kept because the kit targets solo repos the author controls and the friction-free loop

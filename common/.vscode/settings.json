@@ -15,6 +15,7 @@
     "mongosh": true,
     "node .agent-kit/ui/detect.mjs": true,
     "node .agent-kit/planning/plan-lint.mjs": true,
+    "node .agent-kit/sessions/sessions.mjs": true,
     "ls": true,
     "cat": true,
     "echo": true,

@@ -114,6 +114,9 @@ Beyond conventions, every install carries the working process, as skills and sta
   variants.
 - **Memory.** `/module-extract` writes on-demand notes on how a module works, stamped against the source
   commit; `/modules` loads them.
+- **Session port.** `/session-port` lists this project's recent Claude Code, Codex, Cursor and VS Code Copilot
+  sessions, summarizes one, and carries what you pick into the current conversation or into a one-time
+  handoff another tool loads with `/session-port load`.
 - **UI toolkit.** `/ui-design`, `/ui-extract` and `/ui-detect` shape, audit and polish web and mobile UI,
   and flag the tells of generated design. See [Acknowledgements](#acknowledgements).
 
@@ -127,6 +130,7 @@ The skills, by what they load:
 | `/scaffold` | the stack's recipes, so it has nothing to generate on a stack without them. None of the four stacks above ships any |
 | `/feature-plan` `/feature-execute` `/brainstorm` `/peer-dispatch` | the process docs |
 | `/modules` `/module-extract` `/structure-extract` | project memory and the structure manifest |
+| `/session-port` | nothing: it runs `.agent-kit/sessions/sessions.mjs` over the tools' own session files |
 | `/ui-design` `/ui-extract` `/ui-detect` | the UI toolkit |
 
 ## Install
@@ -136,8 +140,8 @@ finishes, but those files are missing or stale and `code-reviewer.md` is deleted
 `claudeMdExcludes` and the two VS Code keys, and writes Codex's `developer_instructions`; without it the
 first two are printed for you to add by hand, and a trusted Codex project gets no instructions at all) and,
 to get kit-version stamps and seed refreshes, a `git` checkout of this repo. Installing never uses `node`;
-`/feature-plan`, `/feature-execute`, `/ui-design` and `/ui-detect` run a script with it, and `./verify.sh`
-skips its plan-lint check without it. The target must already exist.
+`/feature-plan`, `/feature-execute`, `/ui-design`, `/ui-detect` and `/session-port` run a script with it,
+and `./verify.sh` skips its plan-lint and session-port checks without it. The target must already exist.
 
 ⚠ **On Windows, run the kit under WSL.** It is `bash` and `make` throughout, which native Windows lacks;
 Git for Windows ships `bash` but neither `make` nor `python3`.
@@ -203,7 +207,7 @@ to a declared value needs a second step from you.
 ```
 your-project/
   .agent-kit/          kit-owned: process docs, conventions, UI toolkit, templates, LICENSE, NOTICE
-  .agent-kit-local/    yours: context/ (seeded), structure.yml, planning/, module memory
+  .agent-kit-local/    yours: context/ (seeded), structure.yml, planning/, module memory, sessions/
   .claude/             skills/ agents/ (kit-owned) · CLAUDE.md settings.json (seeds)
   .codex/              skills/ agents/ Makefile (kit-owned) · rules/ config.toml (seeds) · AGENTS.md (generated)
   .cursor/             permissions.json (seed) · rules/agent-kit.mdc (generated)
@@ -284,7 +288,7 @@ every seed. Path by path:
 | Seeds: `.agent-kit-local/context/{architecture,build-commands}.md` | as above; on a stack switch an untouched seed of the previous stack is replaced | **replaced** |
 | Seeds: `.agent-kit-local/modules/<name>/…`, for each name the stack declares | as above, file by file | **replaced**; a file you added there is kept |
 | `.claude/settings.local.json` | kept | **deleted** |
-| `.agent-kit-local/planning/` · `structure.yml` · `modules/INDEX.md` · module dirs the stack does not declare · `.user-kit-local/` | never touched | never touched |
+| `.agent-kit-local/planning/` · `structure.yml` · `modules/INDEX.md` · `sessions/` · module dirs the stack does not declare · `.user-kit-local/` | never touched | never touched |
 | `.synced-from` | rewritten (stack, kit version, stacks root and its version) | rewritten |
 | Everything else in the project | never touched | never touched |
 
@@ -294,6 +298,7 @@ every seed. Path by path:
 |---|---|---|
 | Seeds: `.claude/CLAUDE.md` · `.claude/settings.json` · `.codex/rules/` · `.codex/config.toml` · `.cursor/permissions.json` · `.vscode/settings.json` | **Yes** | They are your project's defaults, and a teammate should get your permission edits. An untouched one still follows the kit on reinstall. ⚠ `settings.json`'s generated `claudeMdExcludes` is keyed to the checkout's folder name, so it flips between teammates whose folders differ ([limits](#only-the-kits-instructions-load)). |
 | `.agent-kit-local/`: `context/`, `structure.yml`, `planning/`, module memory | **Yes**, except anything personal to you | It is project knowledge and install never wipes it. |
+| `.agent-kit-local/sessions/` | No | Temporary `/session-port` handoffs, deleted when loaded; the folder's own `.gitignore` keeps them out. |
 | `.synced-from` | **Yes**, with the seeds | It is the baseline an install uses to prove a seed untouched. Without it every seed counts as edited and never refreshes. It holds your local kit path, so it changes on each install. |
 | Shared trees: `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,agents,Makefile,sync-codex-config.py}` | **Your call** | Committed: a teammate or CI gets the layer without running install, and the diff shows what a kit upgrade changed, at the cost of a large diff each time. Ignored: a smaller repo and quiet diffs, but everyone must run install before the agent has its skills. |
 | Generated files: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` | **Your call** | Committed: a teammate without `make` still gets the instructions. Ignored: no diff on every install. |

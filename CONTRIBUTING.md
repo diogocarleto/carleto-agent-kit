@@ -17,8 +17,8 @@ project, read the [README](README.md) instead.
 
 ## Getting started
 
-**You need** `bash`, `make`, `python3` and `git`, as for an install, plus `node`: the gate runs a plan-lint
-test with it and skips that one check without it, so install it to see the whole gate.
+**You need** `bash`, `make`, `python3` and `git`, as for an install, plus `node`: the gate runs the
+plan-lint and session-port tests with it and skips them without it, so install it to see the whole gate.
 
 **The gate is plain `./verify.sh`.** Run it before every commit. It installs each stack into a gitignored
 sandbox, `.scratch-target/`, and asserts the result; `./verify.sh <stack>` runs one stack. Details:
