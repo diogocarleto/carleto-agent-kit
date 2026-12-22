@@ -569,7 +569,7 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
 - **A `.agent-kit/…` path inside any shipped doc means `common/.agent-kit/…`.** There is no flattened
   copy. `.agent-kit-local/` is the one path that is real here — it holds the kit's own planning area (today, the doc watchlist).
 - **`.claude/skills`, `.claude/agents`, `.codex/skills`, `.codex/agents` and `.agents/skills.json` must never appear,
-  nor any `.agents/rules/agent-kit-*.md`.** Their
+  nor any `.agents/rules/agent-kit-*.md` or marked `.agents/agents/*.md`.** Their
   existence means someone ran `install.sh` here, which is what `verify.sh`'s `root_stays_uninstalled`
   gate refuses. Recover from git rather than re-running anything.
 - **Codex never auto-loads this repo's `.codex/AGENTS.md`** (it reads only root-to-cwd `AGENTS.md`), so

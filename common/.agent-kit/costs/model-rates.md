@@ -1,6 +1,6 @@
 ## Model rates — the cost card
 
-**As of 2026-10-18** (Anthropic; OpenAI rows last verified 2026-09-29). Prices move; re-verify every week or two and bump the date. A cost figure is only
+**As of 2026-12-22** (Anthropic, OpenAI, Google, GitHub Copilot and Grok Build all verified that day). Prices move; re-verify every week or two and bump the date. A cost figure is only
 auditable against the card version that produced it, so quote this date alongside any number.
 
 **On-demand — never `@import` this file.** `agent-dispatch.md` is Tier-0 and picks the *tier*; this file
@@ -13,81 +13,130 @@ on one being present — this file stands alone.
 
 ### Anthropic (Claude)
 
+Source: `platform.claude.com/docs/en/about-claude/pricing` and `/docs/en/models/overview`.
+
 | Model | Input $/MTok | Output $/MTok |
 |---|---:|---:|
-| Claude Opus 5.5 (`claude-opus-5-5`) | 4.00 | 20.00 |
-| Claude Sonnet 5.5 (`claude-sonnet-5-5`) | 2.00 | 10.00 |
+| Claude Fable 5.2 (`claude-fable-5-2`) | 8.00 | 40.00 |
+| Claude Opus 5.6 (`claude-opus-5-6`) | 4.00 | 20.00 |
+| Claude Sonnet 5.6 (`claude-sonnet-5-6`) | 2.00 | 10.00 |
 | Claude Haiku 5.5 (`claude-haiku-5-5`) — prompt ≤ 100K | 0.10 | 0.50 |
 | Claude Haiku 5.5 (`claude-haiku-5-5`) — prompt > 100K | 0.50 | 2.50 |
+| Claude Opus 5.5 (`claude-opus-5-5`) — superseded | 4.00 | 20.00 |
+| Claude Sonnet 5.5 (`claude-sonnet-5-5`) — superseded | 2.00 | 10.00 |
+| Claude Fable 5.1 (`claude-fable-5-1`) — superseded | 10.00 | 50.00 |
 | Claude Haiku 4.5 (`claude-haiku-4-5`) | 1.00 | 5.00 |
-| Claude Fable 5.1 (`claude-fable-5-1`) | 10.00 | 50.00 |
 | Claude Opus 5 (`claude-opus-5`) — legacy | 5.00 | 25.00 |
 | Claude Fable 5 (`claude-fable-5`) — legacy | 10.00 | 50.00 |
 | Claude Sonnet 5 (`claude-sonnet-5`) — legacy | 2.00 | 10.00 |
 
-Fast mode: Opus 5.5 bills at 8.00 / 40.00, Opus 5 at 10.00 / 50.00 — select from `usage.speed == "fast"`,
-not from settings.
+Claude Code's aliases resolve today to `opus` → Opus 5.6, `sonnet` → Sonnet 5.6, `haiku` → Haiku 5.5
+(Haiku 4.5 on Bedrock, Google Cloud and Foundry), `fable` → Fable 5.2
+(`code.claude.com/docs/en/model-config`).
+
+Fable 5.2 is Anthropic's top model, at twice Opus's price. Anthropic's guidance is to use it only when Opus
+at a higher effort still falls short: on its SWE-bench Pro subset, Opus 5.5 at `xhigh` matched Fable 5.2 at
+`high` for a little over half the cost per solved task
+(`platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence`).
+
+Fast mode: Fable 5.2 bills at 16.00 / 80.00, Opus 5.6 and Opus 5.5 at 8.00 / 40.00, Opus 5 at 10.00 / 50.00
+(research preview) — select from `usage.speed == "fast"`, not from settings.
 
 No long-context premium on Claude 4.6+ except **Haiku 5.5**: a prompt over 100K tokens (input + cache
 writes + cache reads) bills the whole call at its second row, cache tiers included. Session logs are
 summed per model, so pick the tier from the row's mean prompt per call and say so; one call apiece is
 exact. Everything else bills the full 1M window flat (contrast OpenAI's 272K cliff below).
 
-Batch (50% off) and Priority Tier don't apply to an interactive agent — Priority Tier is closed to new
-purchase and excludes Opus 5.5, Opus 5, Sonnet 5, and Fable 5.1 entirely (Sonnet 5.5 unconfirmed).
+Batch (50% off) and Priority Tier don't apply to an interactive agent.
 
 ### OpenAI (Codex)
 
+Source: `developers.openai.com/api/docs/pricing` (Standard tier, ≤ 272K input) and the Codex models page.
+
 | Model | Input $/MTok | Cached input | Output $/MTok |
 |---|---:|---:|---:|
+| `gpt-6.3-astra` | 8.00 | 0.40 | 40.00 |
+| `gpt-6.2-astra` | 8.00 | 0.40 | 40.00 |
 | `gpt-6-astra` | 10.00 | 1.00 | 50.00 |
+| `gpt-6.2-sol` | 2.00 | 0.10 | 10.00 |
+| `gpt-6.1-sol` | 2.00 | 0.10 | 10.00 |
 | `gpt-6-sol` | 2.00 | 0.20 | 10.00 |
+| `gpt-6.1-terra` | 1.00 | 0.05 | 5.00 |
 | `gpt-6-luna` | 0.10 | 0.01 | 0.50 |
-| `gpt-5.6-sol` | 4.00 | 0.40 | 20.00 |
+| `gpt-5.6-sol` | 5.00 | 0.50 | 30.00 |
 | `gpt-5.6-terra` | 2.00 | 0.20 | 12.00 |
 | `gpt-5.6-luna` | 0.20 | 0.02 | 1.20 |
-| `gpt-5.5` — retires 2026-10-14 | 5.00 | 0.50 | 30.00 |
-| `gpt-5.4` | 2.50 | 0.25 | 15.00 |
-| `gpt-5.4-mini` | 0.75 | 0.075 | 4.50 |
+| `gpt-5.5` — retired from Codex under ChatGPT sign-in 2026-10-14; the API still prices it | 5.00 | 0.50 | 30.00 |
+| `gpt-5.4` — retired from Codex under ChatGPT sign-in 2026-08-31 | 2.50 | 0.25 | 15.00 |
+| `gpt-5.4-mini` — retired from Codex under ChatGPT sign-in 2026-08-31 | 0.75 | 0.075 | 4.50 |
 
-`gpt-5.2` and `gpt-5.3-codex` are already deprecated under ChatGPT sign-in — no current rate.
+Codex's tiers are Astra (flagship) › Sol (everyday) › Terra (fast) › Luna (most efficient). Codex CLI
+offers `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`
+(CLI ≥ 0.159.0) and `gpt-6-luna`.
 
-⚠ **Tier remap trap.** GPT-6 renamed the tiers; it did not shift 1:1 onto the old names. In
-`agent-dispatch.md`'s Step 2 tier table: architectural/opus row → `gpt-6-astra`; sonnet rows →
-`gpt-6-sol`; haiku rows → `gpt-6-luna`. A naive `gpt-5.6-sol`→`gpt-6-sol` rename silently demotes the
-flagship row to mid-tier.
+Under ChatGPT sign-in, `gpt-5.6-sol` and `-terra` left the picker on 2026-12-02 and threads switch to
+`gpt-6.2-sol` / `gpt-6.1-terra` from 2026-12-23. `gpt-5.3-codex` and `gpt-5.2` are deprecated there; the API
+prices `gpt-5.3-codex` at 1.75 / 0.175 / 14.00 until its shutdown on 2027-04-01. `gpt-reserve` in a Codex
+model list is a plan's fallback allowance, not a priced model.
 
-⚠ **272K long-context cliff** — above 272,000 input tokens a request bills at **2× input / 1.5× output**.
-Kit-sized sessions re-read hundreds of thousands of cached tokens per turn, so a Codex peer on a full
-context sits past this routinely. Check the input size before assuming the base rate.
+⚠ **Tier remap trap.** Tier names are stable across 6.x releases, but mapping by name across families is
+the trap: `gpt-5.6-sol` was that family's flagship, so a rename to a 6.x Sol demotes it. In
+`agent-dispatch.md`'s Step 2 tier table: architectural/opus row → `gpt-6.3-astra`; sonnet rows →
+`gpt-6.2-sol`; haiku rows → `gpt-6-luna`.
 
-⚠ Codex's flagship still costs **more** on output: `gpt-6-astra` 50.00 vs Opus 5.5 20.00. Mid-tier is
-parity: `gpt-6-sol` 10.00 vs Sonnet 5.5 10.00. Dispatching to Codex is a diversity or throughput decision,
+⚠ **272K long-context cliff** — above 272,000 input tokens the Long rates apply to **every token of the
+request**: 2× input and cached input, 1.5× output. Kit-sized sessions re-read hundreds of thousands of
+cached tokens per turn, so a Codex peer on a full context sits past this routinely. Check the input size
+before assuming the base rate.
+
+⚠ Codex's flagship still costs **more** on output: `gpt-6.3-astra` 40.00 vs Opus 5.6 20.00. Mid-tier is
+parity: `gpt-6.2-sol` 10.00 vs Sonnet 5.6 10.00. Dispatching to Codex is a diversity or throughput decision,
 not a guaranteed saving.
+
+### Google (Antigravity)
+
+Antigravity bills by **plan quota**, not per token (`antigravity.google/pricing`): Free $0 (weekly quota;
+Gemini Helium and Hydrogen), Google AI Pro $19.99/mo (quota refreshed every 5 hours plus weekly limits;
+adds Gemini Neon, Carbon, Orchestrator, and Claude Sonnet 5.5 / Opus 5.5), Google AI Ultra from $99.99/mo
+(highest quota). Pro and Ultra buy paid credit overages.
+
+The tier names an agent file uses (`flash_lite`, `flash`, `pro`) are not documented by model. Observed in
+`agy` 1.6.1 (the kit's own spike): `flash_lite` ran as Gemini 3.5 Flash-Lite and `flash` as Gemini 4
+Hydrogen at high effort. `pro` is reported (GitHub issues, not official) as the same Hydrogen at `xhigh`, so
+`flash` and `pro` would share a price and differ by thinking tokens.
+
+Gemini API rates to price them with (`aistudio.google.com/docs/pricing`, $/MTok input / cached / output):
+
+| Model | Input | Cached | Output |
+|---|---:|---:|---:|
+| Gemini 4 Hydrogen | 1.50 | 0.075 | 7.50 |
+| Gemini 3.5 Flash-Lite | 0.30 | 0.03 | 2.50 |
+| Gemini Carbon (reference) | 4.00 | 0.20 | 20.00 |
 
 ### Cache multipliers
 
-Read — varies by Anthropic model; flat on OpenAI:
+Read — varies by model on both providers:
 
 | Provider | Model(s) | Cache read |
 |---|---|---:|
-| Anthropic | Sonnet 5, Haiku 5.5, Haiku 4.5, Opus 5, Fable 5 | 0.1× |
-| Anthropic | Opus 5.5, Sonnet 5.5 | 0.05× |
-| Anthropic | Fable 5.1 | 0.025× |
-| OpenAI | all Codex models | 0.1× |
+| Anthropic | Fable 5.2, Fable 5.1 | 0.025× |
+| Anthropic | Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5 | 0.05× |
+| Anthropic | every other Claude model (Haiku 5.5, Haiku 4.5, Opus 5, Fable 5, Sonnet 5) | 0.1× |
+| OpenAI | `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra` | 0.05× |
+| OpenAI | the other Codex models | 0.1× |
 
-Write — Anthropic only; OpenAI has none:
+Write:
 
-| TTL | Multiplier |
-|---|---:|
-| 5-minute | 1.25× |
-| 1-hour | 2.0× |
+| Provider | TTL | Multiplier |
+|---|---|---:|
+| Anthropic | 5-minute | 1.25× |
+| Anthropic | 1-hour | 2.0× |
+| OpenAI, GPT-5.6 and later | 30-minute (default retention) | 1.25× |
+| OpenAI, GPT-5.6 and later | `"12h"` option | 2.5× |
+| OpenAI, GPT-5.5 and earlier | — | no write charge |
 
-⚠ Cache read is **not** a universal 0.1× — that's Anthropic's default tier only. Take the read multiplier
-from the table per model, not as a constant.
-
-⚠ **Write premiums are Anthropic-only.** OpenAI cache writes bill at the plain input rate — only the read
-side is discounted.
+⚠ Cache read is **not** a universal 0.1×, on either provider. Take the read multiplier from the table per
+model, not as a constant.
 
 Anthropic reports the TTL split under `usage.cache_creation` (`ephemeral_5m_input_tokens` /
 `ephemeral_1h_input_tokens`) — price them separately; assuming one TTL misprices by up to 60%.
@@ -105,31 +154,36 @@ write was 5m — the 16 apparent 1h writes inside fork transcripts are duplicate
 (same `message.id` + `requestId`, 16 of 16), not a genuine fork write; every plain orchestrator write was
 1h.
 
-**OpenAI caching is automatic** (1,024-token minimum prefix, no opt-in). GPT-5.6+ retention is a fixed
-**30-minute** TTL (`prompt_cache_options.ttl: "30m"`, no 24h option); GPT-5.5 and earlier offer
-`in_memory` (~5–10 min, up to 1h) or `24h`, both at the same price.
+**OpenAI caching is automatic** (`developers.openai.com/api/docs/guides/prompt-caching`). GPT-5.6+: minimum
+1,024 visible input tokens, and `prompt_cache_options.ttl` is `"30m"` (default) or `"12h"`. GPT-5.5 and
+earlier: `in_memory` (~5–10 min, up to 1h) or `24h`, with no write charge.
 
-### GitHub Copilot and Cursor
+### GitHub Copilot and Grok Build (Cursor)
 
-Neither publishes its own token prices — both re-bill the underlying model's rate from the tables above.
+Both bill third-party models at the model's published rate: Copilot as is, Grok Build at the API list
+price, plus a token rate on Teams/Enterprise (below). Grok Build also publishes rates for its own models.
 
-**Copilot** has been token-metered since **2026-06-01** ("GitHub AI Credits," 1 credit = $0.01): input,
-output, and cache tokens all billed at the model's published rate, no markup; overage at the same rates.
-Plans: Pro $10→$15/mo, Pro+ $39→$70/mo, Max $100→$200/mo, Business $19/seat/mo (1,900 credits included),
-Enterprise $39/seat/mo (3,900 credits included). Legacy annual Pro/Pro+ holdouts are still request-counted
-(300 / 1,500 premium requests, $0.04 overage, model multipliers) — that track has no token or cache
-pricing at all.
+**Copilot** is token-metered in "GitHub AI Credits" (1 credit = $0.01) at the model's published rate, with
+no markup. Overage is $0.01/credit; credits reset on the 1st (UTC) and do not roll over. Plans: Free
+(allowance unstated), Pro $10/mo (1,500 credits), Pro+ $39/mo (7,000), Max $100/mo
+(20,000), Business $19/seat/mo (1,900), Enterprise $39/seat/mo (3,900). Cache writes bill at 1.25× input for
+Anthropic and GPT-5.6+ models; auto model selection takes 10% off model cost on paid plans. A legacy
+request-counted track still exists for some annual plans.
 
-**Cursor** bills Total Tokens (input + output + cache read + cache write) × the model's API rate.
-Individual plans pool a monthly budget for third-party models — Pro $20, Pro+ $70, Ultra $400 — then meter
-on-demand at the same rates past it. Teams/Enterprise add a flat **+$0.25/MTok** Cursor Token Rate on
-every third-party token, including BYOK.
+**Grok Build** is the Cursor app's new name (`grok.com/pricing`,
+`docs.grok.com/build/agents-window/models-and-pricing`). Plans: Free; Plus $8/mo; Premium $30 (4× Plus
+usage); Super $100 (15×); Ultra $200 (50×). Third-party models run on Premium and up, at their API list
+price from prepaid credit. Legacy Pro / Pro+ / Ultra continue for existing customers; their pool sizes are
+not published. Teams/Enterprise add the **Grok Build Token Rate**, $0.25/MTok on eligible third-party
+tokens, BYOK included; exempt are included models and models whose cache read is under $0.10/MTok. It
+publishes first-party rates (input / cache read / output): Grok 4.7 2.00 / 0.50 / 6.00; Composer 2.5
+0.50 / 0.20 / 2.50.
 
 Both fit the `Computing a cost` formula below; the plan pool is a prepaid layer on top — zero marginal
 cost to the user until it's exhausted, not a separate rate.
 
-⚠ Neither publishes which cache TTL it bills, only a single write rate — the 5-minute-equivalent (1.25×,
-above). Treat that as a modelling assumption, not a confirmed TTL.
+⚠ Neither says which cache TTL a write bills beyond a single write rate — treat the 5-minute-equivalent
+(1.25×) as a modelling assumption, not a confirmed TTL.
 
 ### Computing a cost
 
@@ -137,8 +191,9 @@ above). Treat that as a modelling assumption, not a confirmed TTL.
 cost = input×R + cache_w5m×R×1.25 + cache_w1h×R×2.0 + cache_read×R×M_read + output×R_out
 ```
 
-`M_read` is the model's cache-read multiplier (table above). The two write terms are Anthropic-only —
-zero them for OpenAI, which bills cache writes at the plain input rate `R`.
+`M_read` is the model's cache-read multiplier (table above). The two write terms apply to Anthropic (5m /
+1h) and to OpenAI GPT-5.6+ (30m at 1.25×, 12h at 2.5×, mapped onto the same two terms); zero them for
+older OpenAI models.
 
 There is **no cost field in the session logs** — `~/.claude/projects/*.jsonl` carries token counts only.
 Dollars are always computed from this card.
@@ -151,25 +206,24 @@ relative to `high`:
 
 | Workload (model, benchmark) | `low` | `medium` | `high` | `xhigh` |
 |---|---:|---:|---:|---:|
-| **Long-horizon coding** ← the kit's case (Opus 5.5, SWE-bench Pro) | 0.33× (−8 pts) | 0.70× (−2.5 pts) | 1.00× | 2.5× (+1.4 pts) |
-| Research / knowledge work (Fable 5, 4 benchmarks) | 0.50–0.67× (−1..3 pts) | 0.70–0.87× (no measurable loss) | 1.00× | — |
+| **Long-horizon coding** ← the kit's case (Opus 5.5, SWE-bench Pro) | 0.38× (−8 pts) | 0.72× (−2.5 pts) | 1.00× | 2.6× (+1.4 pts, one run) |
+| Research / knowledge work (Fable 5.2, DeepResearch Bench II) | 0.31× (−3.2 pts) | 0.45× (−2.7 pts) | 1.00× | — |
 
-The `medium` figure for research/knowledge work is corroborated by Anthropic's own effort guidance:
-`platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence`.
+Source: `platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence`, re-checked
+2026-12-22. Anthropic has not published sweeps for Opus 5.6.
 
 **Claude Code's default effort is model-dependent, not a flat `xhigh`**
-(`code.claude.com/docs/en/model-config`): `high` on most models, `medium` on Opus 5.5, `xhigh` only on
-Opus 4.7. A corpus of real sessions is a *mix* of these, not a clean `xhigh` (or `high`) baseline — anchor
-the model before comparing.
+(`code.claude.com/docs/en/model-config`): `medium` on Fable 5.2, Opus 5.5 and later, Sonnet 5.5 and later,
+and Haiku 5.5; `xhigh` on Opus 4.7; `high` on the others. A corpus of real sessions is a *mix* of these,
+not a clean `xhigh` (or `high`) baseline — anchor the model before comparing.
 
 **Cheap-first with re-run on failure** is the strongest lever here, and it needs a failure signal the
 kit already has (the per-phase review gate + tests, mandatory in
 `.agent-kit/common/process/planning/execution-loop.md`). Measured on Opus 5.5 coding tasks: everything at
 `low` with failures re-run at `high` reached **~97% pass for ~$0.17/task**, against **95.3% for ~$0.29**
 running everything at `high` — a higher pass rate for less money, *including* the wasted cheap attempts.
-Starting at `medium`: ~97% for ~$0.24. Price in the doubled wall-clock on failures. Source:
-`platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence` (fetched
-2026-09-24).
+Starting at `medium`: ~97% for ~$0.24. Price in the doubled wall-clock on failures. Same source,
+re-checked 2026-12-22.
 
 ### Where the money actually goes
 

@@ -30,20 +30,20 @@ and choose the nearest local model by capability/context length; do not create a
 A local model is not only a model *behind* a harness — it can also be the **orchestrator** or a **peer**
 (see `.agent-kit/common/process/dispatch/peer-harness.md`).
 
-Currently available Codex models are the **`gpt-6`** family, addressed **by suffix**: `gpt-6-astra`
-(flagship), `gpt-6-sol` (mid), `gpt-6-luna` (efficient). The prior `gpt-5.6` family (`-sol`/`-terra`/
-`-luna`) and the `gpt-5.5`/`gpt-5.4`/`gpt-5.4-mini` fallbacks still resolve; pricing and a tier-remap trap
-between the two families are in `.agent-kit/costs/model-rates.md` → OpenAI (Codex).
+Codex models come in four tiers, the newest release of each: `gpt-6.3-astra` (flagship), `gpt-6.2-sol`
+(everyday), `gpt-6.1-terra` (fast), `gpt-6-luna` (most efficient). Older releases and the `gpt-5.6` family
+still resolve on an API key; pricing and a tier-remap trap are in `.agent-kit/costs/model-rates.md` →
+OpenAI (Codex).
 
 | Sub-task profile                                                | Model (Claude, Codex, Antigravity)       |
 |-----------------------------------------------------------------|------------------------------------------|
 | Single-symbol lookup, file enumeration, mechanical grep         | `haiku`, `gpt-6-luna`, `flash_lite`      |
 | Running tests/builds and parsing output                         | `haiku`, `gpt-6-luna`, `flash_lite`      |
 | Single-file read-and-summarize (narrow question)                | `haiku`, `gpt-6-luna`, `flash_lite`      |
-| Multi-file pattern scan, "where does X cross boundaries"        | `sonnet`, `gpt-6-sol`, `flash`           |
-| Convention / layer-rule audit on a phase's diff                 | `sonnet`, `gpt-6-sol`, `flash`           |
-| Cross-file refactor planning, dependency analysis               | `sonnet`, `gpt-6-sol`, `flash`           |
-| Architectural review spanning >5 files or multiple modules      | `opus`, `gpt-6-astra`, `pro`             |
+| Multi-file pattern scan, "where does X cross boundaries"        | `sonnet`, `gpt-6.2-sol`, `flash`         |
+| Convention / layer-rule audit on a phase's diff                 | `sonnet`, `gpt-6.2-sol`, `flash`         |
+| Cross-file refactor planning, dependency analysis               | `sonnet`, `gpt-6.2-sol`, `flash`         |
+| Architectural review spanning >5 files or multiple modules      | `opus`, `gpt-6.3-astra`, `pro`           |
 
 In Antigravity a tier applies through a custom agent's `model` field: `invoke_subagent` takes no model, and
 `--effort` is per CLI session. Antigravity resolves each name to its current model.
@@ -77,7 +77,8 @@ When dispatching at any tier **except the Step 2 table's architectural row** for
 The orchestrator then re-dispatches at the recommended tier with the handoff payload as input. Preferred over **Adjustments → Escalate** (which is the fallback for when the agent didn't self-declare and produced a shallow result).
 
 **Scope is a tier position, not a model name** — every Step 2 row except the architectural one (whose
-`opus` / `gpt-6-astra` have nowhere to escalate). A `gpt-6-luna`/`gpt-6-sol` or local peer is in scope
+`opus` / `gpt-6.3-astra` / `pro` have no higher tier: raise effort instead, and `fable` only when the owner
+asks). A `gpt-6-luna`/`gpt-6.2-sol` or local peer is in scope
 exactly like `haiku`/`sonnet`.
 
 ### Multi-issue inputs (code reviews, bug lists, pasted observations)

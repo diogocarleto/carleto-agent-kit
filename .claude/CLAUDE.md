@@ -33,7 +33,7 @@ committing; it is the gate.
 ---
 
 This file is the Claude half of a pair. [`.codex/AGENTS.md`](../.codex/AGENTS.md) is the same entrypoint
-for Codex, Cursor and VS Code, which have no `@import` and name the docs explicitly instead. **Keep the
+for Codex, Cursor, VS Code and Antigravity, which have no `@import` and name the docs explicitly instead. **Keep the
 two in step whenever either changes** — nothing gates them.
 
 @../README.md

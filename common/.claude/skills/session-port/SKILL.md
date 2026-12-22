@@ -35,7 +35,7 @@ Carry an earlier session, from any of the five kit tools, into this conversation
 
 **Another tool**
 1. If `.agent-kit-local/sessions/.gitignore` is absent, write it with the single line `*`.
-2. With the Write tool (the editor's file tool in Cursor and VS Code), write `.agent-kit-local/sessions/<YYYYMMDD-HHMMSS>-<harness>.md`. The stamp is the session's *Last activity* from the digest header (local time); `<harness>` is that session's. Use this shape, with only the picked sections, in the order above:
+2. With the Write tool (the editor's file tool in Cursor, VS Code and Antigravity), write `.agent-kit-local/sessions/<YYYYMMDD-HHMMSS>-<harness>.md`. The stamp is the session's *Last activity* from the digest header (local time); `<harness>` is that session's. Use this shape, with only the picked sections, in the order above:
    ```
    # Session handoff — <title>
 

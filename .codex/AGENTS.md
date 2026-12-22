@@ -1,4 +1,4 @@
-# carleto-agent-kit — Codex / Cursor / VS Code entrypoint
+# carleto-agent-kit — Codex / Cursor / VS Code / Antigravity entrypoint
 
 You are editing the **kit itself** — the source/catalog that distributes the shared agent layer
 (Claude Code + Codex CLI + Cursor + VS Code Copilot + Antigravity) into other projects.

@@ -222,7 +222,7 @@ progressive-disclosure mechanism:
   inlines at load, so nothing is copied and a stale rule file cannot go wrong. It reads the skills through
   `.agents/skills.json`, which points at `.claude/skills/`, so the same convention glob reaches it with zero
   Antigravity-specific skill files. Its permission hook (`.agents/hooks.json`) runs `antigravity/approve.mjs`
-  over `.agents/agent-kit-permissions.json`. It reads no `CLAUDE.md`. It has no code reviewer yet.
+  over `.agents/agent-kit-permissions.json`. It reads no `CLAUDE.md`. Its reviewers are generated into `.agents/agents/*.md` from `.claude/agents/`.
 
 A parity check (`make -C .codex sync-agents` → `validate-skills`) asserts the Claude and Codex skills
 reference the **same** convention dirs — so the two never diverge on *which* conventions they load.
@@ -234,11 +234,12 @@ install, so an edit you make to a skill here is replaced by the next one. Report
 instead.
 
 **Tracking the generated files.** `.codex/AGENTS.md`, `.codex/agents/code-reviewer.md`,
-`.cursor/rules/agent-kit.mdc`, `.github/copilot-instructions.md` and `.agents/rules/agent-kit-*.md` are rebuilt on every install
+`.cursor/rules/agent-kit.mdc`, `.github/copilot-instructions.md`, `.agents/rules/agent-kit-*.md` and `.agents/agents/*.md` are rebuilt on every install
 (`make -C .codex sync-agents` rebuilds them by hand) — so **commit them or ignore them, your call**: committing
 keeps them available to a teammate with no `make` (install skips the sync then), ignoring avoids a churned
 diff each install. ⚠ The exception is `code-reviewer.md`: `.codex/agents/` is wiped on every install and
-regenerated only with `make`, so a `make`-less install deletes it. Never hand-edit them: they are rebuilt
+regenerated only with `make`, so a `make`-less install deletes it; Antigravity's agents just stay as last
+generated, and may go stale. Never hand-edit them: they are rebuilt
 from the kit, and so is the `.codex/Makefile` that builds them — a change to either belongs upstream, not
 in this copy.
 

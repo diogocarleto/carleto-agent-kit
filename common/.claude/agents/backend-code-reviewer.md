@@ -23,7 +23,8 @@ reviewer needs is named here as an explicit read. Read each of:
 expanded import chain, and re-reading is pure cost there (`CONTRIBUTING.md` → *Do NOT add Tier-0 prose reads*).
 It is named anyway because **VS Code** loads this same file as a subagent while the kit's own
 `.vscode/settings.json` sets `chat.useClaudeMdFile: false` — so `CLAUDE.md` never loads on that harness,
-and nobody has verified that a custom agent inherits `.github/copilot-instructions.md`. One cheap re-read
+and nobody has verified that a custom agent inherits `.github/copilot-instructions.md`. Antigravity's
+generated copies of this file load no `CLAUDE.md` either. One cheap re-read
 on Claude beats a reviewer silently judging against no module graph, which would fail invisibly exactly
 the way the dead `@`-imports did.
 
