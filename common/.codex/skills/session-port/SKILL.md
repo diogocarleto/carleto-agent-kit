@@ -45,4 +45,5 @@ Bring an earlier session, from any of the five kit tools, into this conversation
    ```
    A second handoff of the same session gets the same name and replaces the first: with `apply_patch`, delete the old file and add the new one, or update it.
    The commit comes from `git rev-parse --short HEAD`, else "no commit".
-3. Tell the user to run `/session-port load` in the other tool.
+3. Shell: `ls .agent-kit-local/sessions/`. The new file must be listed; if it is not, the write failed: say so and write it again with `apply_patch`.
+4. Tell the user to run `/session-port load` in the other tool.

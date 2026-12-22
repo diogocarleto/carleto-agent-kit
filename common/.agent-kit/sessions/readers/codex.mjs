@@ -18,7 +18,7 @@ export class UnreadableFormat extends Error {
 
 const INJECTED = [
   "<environment_context>", "<turn_aborted>", "# AGENTS.md instructions", "<subagent_notification>",
-  "<recommended_plugins>", "<permissions instructions>", "<INSTRUCTIONS>",
+  "<recommended_plugins>", "<permissions instructions>", "<INSTRUCTIONS>", "<skill>",
 ];
 const ABORTED = "<turn_aborted>";
 const MAPPED = new Set(["message", "function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output", "reasoning"]);
@@ -218,6 +218,60 @@ function patchPaths(input, cwd, root) {
   return out;
 }
 
+// A JavaScript string literal's value, never eval'd: a double-quoted one is JSON when it parses; otherwise (and for
+// single and backtick ones) only the common escapes are decoded, and any other escape is left raw.
+function literalValue(lit) {
+  if (lit[0] === '"') {
+    try {
+      return JSON.parse(lit);
+    } catch {
+      // a legal JavaScript escape JSON lacks (\'): decode it below
+    }
+  }
+  const esc = { n: "\n", t: "\t", r: "\r", "\\": "\\", '"': '"', "'": "'", "`": "`", $: "$" };
+  return lit.slice(1, -1).replace(/\\([ntr\\"'`$])/g, (_, c) => esc[c]);
+}
+
+// The index after the `)` closing a call whose arguments start at `i`, skipping string literals; -1 if it never closes.
+function callEnd(s, i) {
+  let depth = 1;
+  while (i < s.length) {
+    const c = s[i++];
+    if (c === '"' || c === "'" || c === "`") {
+      while (i < s.length && s[i] !== c) i += s[i] === "\\" ? 2 : 1;
+      i++;
+    } else if (c === "(" || c === "[" || c === "{") depth++;
+    else if ((c === ")" || c === "]" || c === "}") && --depth === 0) return i;
+  }
+  return -1;
+}
+
+// Code mode's `exec` input is JavaScript calling tools.<name>(…): name each call, with its command or patch paths.
+// Null when it cannot be read: no tools. call, or a call that cannot be (a non-literal cmd, an unclosed argument).
+// A call's own arguments are skipped; a `tools.` in a top-level string or comment still counts (accepted).
+function execTarget(input, paths) {
+  const re = /\btools\.([A-Za-z_$][\w$]*)\(/g;
+  const parts = [];
+  let patched = false;
+  for (let m; (m = re.exec(input)); ) {
+    const end = callEnd(input, re.lastIndex);
+    if (end < 0) return null;
+    const args = input.slice(re.lastIndex, end);
+    re.lastIndex = end;
+    if (m[1] === "exec_command") {
+      const lit = args.match(/(?:"cmd"|\bcmd)\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)(?=\s*[,}])/);
+      const cmd = lit ? literalValue(lit[1]) : null;
+      if (cmd === null) return null;
+      parts.push(`exec_command: ${firstLineOf(cmd.trimStart())}`);
+    } else if (m[1] === "apply_patch") {
+      // paths cannot be split per call (the patch is usually a variable), so the first call carries them all
+      parts.push(paths.length && !patched ? `apply_patch: ${paths.join(", ")}` : "apply_patch");
+      patched = true;
+    } else parts.push(m[1]);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
 function parseArgs(raw) {
   if (typeof raw !== "string") return raw;
   try {
@@ -316,12 +370,14 @@ export function read(session) {
         continue;
       }
       let target = firstLineOf(p.input);
+      let text = null;
       if (p.name === "apply_patch" || (p.name === "exec" && p.input.includes("apply_patch"))) {
         const paths = patchPaths(p.input, folder, root);
         files.push(...paths);
         if (p.name === "apply_patch" && paths.length) target = paths.join(", ");
-      }
-      events.push({ role: "tool", text: `${p.name}: ${target}`, at, error: false });
+        if (p.name === "exec") text = execTarget(p.input, paths);
+      } else if (p.name === "exec") text = execTarget(p.input, []);
+      events.push({ role: "tool", text: text ?? `${p.name}: ${target}`, at, error: false });
     } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
       const images = Array.isArray(p.output) ? p.output.filter((b) => b?.type === "input_image").length : 0;
       if (images) count("images", images);

@@ -377,6 +377,10 @@ function codexList() {
   codexFile(w, "capnull", lines(meta(p, "capnull"), ...Array.from({ length: 2200 }, () => msg("assistant", "A".repeat(1000))), msg("user", "Too late")), { age: 30 });
   // an image-only prompt is nothing to port, not drift
   codexFile(w, "imageonly", lines(meta(p, "imageonly"), item({ type: "message", role: "user", content: [{ type: "input_image", image_url: "x" }] }), msg("assistant", "Seen")), { age: 30 });
+  // a skill body Codex injects as a user message is no prompt: the real one before it is the title, and with none the session is skipped
+  const skill = "<skill>\n<name>x</name>\n<path>/s/SKILL.md</path>\nbody\n</skill>";
+  codexFile(w, "skl", lines(meta(p, "skl"), msg("user", "Use the x skill"), msg("user", skill), msg("assistant", "ok")), { age: 1800 });
+  codexFile(w, "skonly", lines(meta(p, "skonly"), msg("user", skill), msg("assistant", "ok")), { age: 30 });
   codexFile(w, "empty", null, { age: 30, raw: "" });
   codexFile(w, "oneline", null, { age: 30, raw: '{"type":"session_meta","pay' });
   codexFile(w, "metaonly", lines(meta(p, "metaonly")), { age: 30 });
@@ -390,12 +394,13 @@ function codexList() {
   const r = run(w, ["list", "--json"], { env: { CODEX_THREAD_ID: CURRENT } });
   check(r.code === 0 && r.err === "", `codex list: exit ${r.code}, stderr "${r.err}"`);
   const rows = json(r);
-  check(rows.map((x) => x.id).join() === "c1,twice,big,c2", `codex list: ids ${rows.map((x) => x.id)}`);
+  check(rows.map((x) => x.id).join() === "skl,c1,twice,big,c2", `codex list: ids ${rows.map((x) => x.id)}`);
   check(rows.every((x) => x.harness === "codex" && Object.keys(x).join() === "harness,id,title,firstPrompt,lastActivity,active"), "codex list: row keys");
   const by = Object.fromEntries(rows.map((x) => [x.id, x]));
   check(by.c1.title === "Name from the index" && by.c1.firstPrompt === "First C1", `codex list: the last index line names c1, got "${by.c1.title}"`);
   check(by.c2.title === "Prompt from VS Code", "codex list: a blank index name falls back to the first prompt");
   check(by.big.title === "Prompt after a big meta", `codex list: injected text is no prompt, got "${by.big.title}"`);
+  check(by.skl.title === "Use the x skill" && by.skl.firstPrompt === "Use the x skill", `codex list: an injected <skill> body is no prompt, got "${by.skl.title}"`);
   check(snapshot(w.codex) === before, "codex list: wrote into the rollouts");
   check(run(w, ["list", "--json"], { env: { CODEX_THREAD_ID: CURRENT } }).out === r.out, "codex list: a second run lists the same");
   check(json(run(w, ["list", "--json"])).some((x) => x.id === CURRENT), "codex list: without CODEX_THREAD_ID the session is listed");
@@ -418,6 +423,7 @@ function codexDigest() {
     msg("user", "<permissions instructions>e</permissions instructions>"),
     msg("user", "<INSTRUCTIONS>f</INSTRUCTIONS>"),
     msg("user", "First prompt"),
+    msg("user", "<skill>\n<name>x</name>\n<path>/s/SKILL.md</path>\nSKILL-BODY\n</skill>"),
     msg("assistant", "Assistant text"),
     item({ type: "reasoning", summary: [], encrypted_content: "x" }),
     item({ type: "reasoning", summary: [], encrypted_content: "y" }),
@@ -457,21 +463,57 @@ function codexDigest() {
   check(Object.keys(s).join() === "First prompts,Compaction summary,Latest turns,Files touched,Dropped", `codex digest: sections ${Object.keys(s)}`);
   check(s["First prompts"] === "1. First prompt", `codex digest: first prompts\n${s["First prompts"]}`);
   check(s["Compaction summary"] === "(none)", "codex digest: an encrypted compaction leaves no summary");
-  check(!/DEVELOPER-TEXT|EVENT-ONLY|<environment_context>|<recommended_plugins>|<INSTRUCTIONS>/.test(out), "codex digest: developer, event and injected text leaked");
+  check(!/DEVELOPER-TEXT|EVENT-ONLY|<environment_context>|<recommended_plugins>|<INSTRUCTIONS>|<skill>|SKILL-BODY/.test(out), "codex digest: developer, event and injected text leaked");
   const turns = s["Latest turns"];
   check(turns.includes("- **assistant** ("), "codex digest: assistant turn with its time");
   for (const want of ["- **tool**: exec_command: ls -la\n", "- **tool**: shell_command: git status", '- **tool**: update_plan: {"plan":[]}',
     "- **tool**: apply_patch: src/a.txt, src/b.txt, ", "- **tool**: exec: const r = 1;",
-    "- **output**: plain output", "- **output**: array output", "- **output**: caption", "- **tool**: exec: await tools.apply_patch("]) check(turns.includes(want), `codex digest: line "${want}"`);
+    "- **output**: plain output", "- **output**: array output", "- **output**: caption", "- **tool**: apply_patch: src/e.txt, src/f.txt"]) check(turns.includes(want), `codex digest: line "${want}"`);
   check(!turns.includes("second line") && !turns.includes("more"), "codex digest: a command target is its first line");
   check(!turns.includes(path.join(p, "src")), "codex digest: patch targets are project-relative");
   check(s["Files touched"] === ["- src/a.txt", "- src/b.txt", `- ${path.join(w.other, "z.txt")}`, "- src/old.txt", "- src/moved.txt", "- src/e.txt", "- src/f.txt"].join("\n"), `codex digest: files\n${s["Files touched"]}`);
   const d = droppedOf(out);
-  check(d.injected === 7 && d.reasoning === 2 && d["compaction-encrypted"] === 2 && d.malformed === 2 && d.images === 3, `codex digest: dropped ${JSON.stringify(d)}`);
+  check(d.injected === 8 && d.reasoning === 2 && d["compaction-encrypted"] === 2 && d.malformed === 2 && d.images === 3, `codex digest: dropped ${JSON.stringify(d)}`);
   check(!("cut" in d) && !("over-budget" in d), "codex digest: nothing cut under the default budget");
 
   codexFile(w, "sub", [meta(path.join(p, "pkg"), "sub"), msg("user", "Go"), custom("apply_patch", "*** Begin Patch\n*** Add File: a.txt\n*** End Patch")]);
   check(sections(run(w, ["digest", "codex", "sub"]).out)["Files touched"] === "- pkg/a.txt", "codex digest: a relative patch path resolves against the rollout's cwd");
+  // code mode: an `exec` call's JavaScript is read down to the tools it calls
+  const js = String.raw;
+  codexFile(w, "mode", [meta(p, "mode"), msg("user", "Go"),
+    custom("exec", js`const r = await tools.exec_command({"cmd":"node .agent-kit/sessions/sessions.mjs list","workdir":"/x","yield_time_ms":10000});` + "\ntext(r.output);\n"),
+    custom("exec", js`const r = await tools.exec_command({cmd:"git log --oneline",max_output_tokens:5000});`),
+    custom("exec", "const r = await tools.exec_command({cmd:`nl -ba x`});"),
+    custom("exec", "const r = await tools.exec_command({cmd:'rg -n foo'});"),
+    custom("exec", js`const r = await tools.exec_command({"cmd":"ls\nsecond","workdir":"/x"});`),
+    custom("exec", js`const a = await tools.exec_command({"cmd":"git status --short","workdir":"/x"});` + "\n" + js`const b = await tools.exec_command({"cmd":"git diff --stat","workdir":"/x"});`),
+    custom("exec", js`tools.write_stdin({session_id:1,chars:""})`),
+    custom("exec", 'const cmd = "git log"; const r = await tools.exec_command({cmd,workdir:"/x"});'),
+    msg("assistant", "Done."),
+  ]);
+  const mode = sections(run(w, ["digest", "codex", "mode"]).out)["Latest turns"];
+  for (const want of ["- **tool**: exec_command: node .agent-kit/sessions/sessions.mjs list\n", "- **tool**: exec_command: git log --oneline\n",
+    "- **tool**: exec_command: nl -ba x\n", "- **tool**: exec_command: rg -n foo\n", "- **tool**: exec_command: ls\n",
+    "- **tool**: exec_command: git status --short · exec_command: git diff --stat\n", "- **tool**: write_stdin\n",
+    "- **tool**: exec: const cmd = "]) check(mode.includes(want), `codex digest (code mode): line "${want}" in\n${mode}`);
+  check(!mode.includes("second"), "codex digest (code mode): a cmd literal's escaped newline ends the target");
+  const patchJs = (f) => js`"*** Begin Patch\n*** Add File: ${f}\n*** End Patch"`;
+  codexFile(w, "mode2", [meta(p, "mode2"), msg("user", "Go"),
+    custom("exec", js`const r = await tools.exec_command({cmd:"a"+b});`),
+    custom("exec", js`tools.exec_command({cmd:c}); text({cmd:"y"});`),
+    custom("exec", js`const r = await tools.exec_command({cmd:"rg tools.apply_patch( src"});`),
+    custom("exec", js`await tools.exec_command({cmd:"ls"}); await tools.apply_patch(${patchJs("src/g.txt")});`),
+    custom("exec", js`const p = ${patchJs("src/h.txt")}; await tools.apply_patch(p); await tools.apply_patch(p);`),
+    custom("exec", js`await tools.exec_command({"cmd":"echo it\'s"});`),
+    custom("exec", js`await tools.exec_command({"cmd":"\n  pwd\nx"});`),
+    custom("exec", js`await tools.exec_command({cmd:"x"`),
+    msg("assistant", "Done."),
+  ]);
+  const mode2 = sections(run(w, ["digest", "codex", "mode2"]).out)["Latest turns"];
+  for (const want of ['- **tool**: exec: const r = await tools.exec_command({cmd:"a"+b});\n', "- **tool**: exec: tools.exec_command({cmd:c}); text(",
+    "- **tool**: exec_command: rg tools.apply_patch( src\n", "- **tool**: exec_command: ls · apply_patch: src/g.txt\n",
+    "- **tool**: apply_patch: src/h.txt · apply_patch\n", "- **tool**: exec_command: echo it's\n", "- **tool**: exec_command: pwd\n",
+    '- **tool**: exec: await tools.exec_command({cmd:"x"\n']) check(mode2.includes(want), `codex digest (code mode, edge): line "${want}" in\n${mode2}`);
   const mid = (id) => /Ended mid-turn: (yes|no)\n/.exec(run(w, ["digest", "codex", id]).out)?.[1];
   check(mid("calm") === "no", "codex digest: ends on assistant text → not mid-turn");
   check(mid("abortA") === "yes", "codex digest: <turn_aborted> last → mid-turn");
