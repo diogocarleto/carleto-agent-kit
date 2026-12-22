@@ -214,6 +214,43 @@ function targetOf(part, root) {
   }
 }
 
+// VS Code wraps each file edit in a fence with nothing inside. Walk lines, not a regex: a closing fence
+// must never pair with the next block's opener. Backtick fences only; VS Code emits no `~~~`.
+function stripEmptyFences(s) {
+  const lines = s.split("\n");
+  const keep = lines.map(() => true);
+  let open = null;
+  lines.forEach((line, i) => {
+    if (!open) {
+      const m = /^ {0,3}(`{3,})([^`]*)$/.exec(line);
+      if (m) open = { at: i, n: m[1].length };
+      return;
+    }
+    const c = /^ {0,3}(`+)\s*$/.exec(line);
+    if (!c || c[1].length < open.n) return;
+    if (lines.slice(open.at + 1, i).every((l) => !l.trim())) for (let j = open.at; j <= i; j++) keep[j] = false;
+    open = null;
+  });
+  return lines.filter((_, i) => keep[i]).join("\n");
+}
+
+// A code span fenced one backtick longer than the label's longest run, padded when the label edges on one.
+function codeSpan(label) {
+  const fence = "`".repeat(Math.max(0, ...(label.match(/`+/g) ?? []).map((r) => r.length)) + 1);
+  const pad = label.startsWith("`") || label.endsWith("`") ? " " : "";
+  return fence + pad + label + pad + fence;
+}
+
+// The part's own name, else a symbol's name, else the file path (bare URI or a location), project-relative.
+// A non-file scheme (vscode-userdata:, untitled:) still renders its path: it is the word the sentence needs.
+function referenceLabel(part, root) {
+  const str = (v) => (typeof v === "string" && v ? v : undefined);
+  const ref = isRecord(part.inlineReference) ? part.inlineReference : {};
+  const loc = ref.location?.uri;
+  const p = str(ref.path) ?? str(ref.fsPath) ?? str(ref.uri?.path) ?? str(ref.uri?.fsPath) ?? str(loc?.path) ?? str(loc?.fsPath);
+  return str(part.name) ?? str(ref.name) ?? (p && relative(root, p));
+}
+
 export function read(session) {
   const root = session.root;
   const loaded = load(session.file);
@@ -238,7 +275,8 @@ export function read(session) {
     if (t.trim()) events.push({ role: "user", text: t.trim(), at, error: false });
     let text = [];
     const flush = () => {
-      if (text.join("").trim()) events.push({ role: "assistant", text: text.join(""), at: null, error: false });
+      const cleaned = stripEmptyFences(text.join(""));
+      if (cleaned.trim()) events.push({ role: "assistant", text: cleaned, at: null, error: false });
       text = [];
     };
     for (const part of Array.isArray(q.response) ? q.response : []) {
@@ -249,6 +287,11 @@ export function read(session) {
       if (part.subAgentInvocationId !== undefined) count("subagent");
       else if (part.kind === undefined) {
         if (typeof part.value === "string") text.push(part.value);
+        else count("malformed");
+      } else if (part.kind === "inlineReference") {
+        // sits inside a sentence: joins the text, never flushes it
+        const label = referenceLabel(part, root);
+        if (label) text.push(codeSpan(label));
         else count("malformed");
       } else if (part.kind === "thinking") count("reasoning");
       else if (part.kind === "toolInvocationSerialized") {

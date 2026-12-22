@@ -818,9 +818,68 @@ function vscodeDigest() {
   check(!out.includes("second line") && !out.includes("hidden"), "vscode digest: a command target is its first line; a subagent part is not an event");
   check(s["Files touched"] === ["- src/b.txt", `- ${path.join(w.other, "z.txt")}`].join("\n"), `vscode digest: files\n${s["Files touched"]}`);
   const d = droppedOf(out);
-  check(d.reasoning === 2 && d.subagent === 1 && d.malformed === 2 && d["partial-last-line"] === 1, `vscode digest: dropped ${JSON.stringify(d)}`);
+  check(d.reasoning === 2 && d.subagent === 1 && d.malformed === 3 && d["partial-last-line"] === 1, `vscode digest: dropped ${JSON.stringify(d)}`);
   const bi = run(w, ["digest", "vscode", "badi"]);
   check(bi.code === 0 && droppedOf(bi.out).malformed === 2 && sections(bi.out)["First prompts"] === "1. Bad index", `vscode digest: bad kind 2 index — exit ${bi.code}, ${bi.err}`);
+  // inline references stay in the sentence, in backticks; fences with nothing inside go, a fence with content stays
+  const uri = (f) => ({ $mid: 1, fsPath: f, path: f, scheme: "file" });
+  const ref = (inlineReference, extra = {}) => ({ kind: "inlineReference", ...extra, inlineReference });
+  const refs = vsReq("Refs", [
+    vsText("Use "),
+    ref({ name: "add", kind: 12, containerName: "", location: { range: {}, uri: uri(path.join(p, "math.js")) } }),
+    vsText(", "),
+    ref(uri(path.join(p, "pkg", "Foo.java")), { name: "pkg/Foo.java" }),
+    vsText(", "),
+    ref({ uri: uri(path.join(p, "rfc", "R.md")), range: {} }, { name: "rfc/R.md#L67" }),
+    vsText(", edit "),
+    ref(uri(path.join(p, "math.js"))),
+    vsText(" not "),
+    ref(uri(path.join(w.other, "z.txt"))),
+    vsText(" or "),
+    ref({}),
+    vsText(" now."),
+    { kind: "undoStop" },
+    { kind: "codeblockUri", uri: uri(path.join(p, "math.js")) },
+    { kind: "textEditGroup", uri: { path: path.join(p, "math.js") } },
+    vsText("\n```\n\n```\n"),
+    vsText("Then:\n```js\nlet a = 1;\n```\nend."),
+    tool("copilot_readFile"),
+    vsText("\n```\n\n```\n"),
+  ], { result: {} });
+  vscodeFile(w, p, "refs", [vs0({ version: 3, requests: [refs] })]);
+  const rf = run(w, ["digest", "vscode", "refs"]);
+  check(rf.code === 0, `vscode refs: exit ${rf.code} — ${rf.err}`);
+  const rs = sections(rf.out);
+  const want = `Use \`add\`, \`pkg/Foo.java\`, \`rfc/R.md#L67\`, edit \`math.js\` not \`${path.join(w.other, "z.txt")}\` or  now.`;
+  check(rs["Latest turns"].includes(want), `vscode refs: sentence\n${rs["Latest turns"]}`);
+  check(rs["Latest turns"].includes("let a = 1;") && !/```\s*\n?\s*```/.test(rs["Latest turns"]), `vscode refs: fences\n${rs["Latest turns"]}`);
+  check(rs["Files touched"] === "- math.js" && droppedOf(rf.out).malformed === 1, `vscode refs: files ${rs["Files touched"]}, dropped ${JSON.stringify(droppedOf(rf.out))}`);
+  check(rs["Latest turns"].split("\n").filter((l) => l.startsWith("- **assistant**")).length === 1, `vscode refs: an event of only empty fences is not emitted\n${rs["Latest turns"]}`);
+  // fences: only a block with nothing inside goes; neighbours, a longer outer fence and an unclosed opener stay whole
+  const blocks = ["```js\na\n```\n\n```py\nb\n```", "```js\na\n```\n```py\nb\n```", "````md\n```\n\n```\n````"];
+  const fenced = vsReq("Fences", [
+    vsText(`A\n${blocks[0]}\nB\n${blocks[1]}\nC\n${blocks[2]}\nD\n`),
+    vsText("```js\n\n```\nE\n```\nF"),
+    tool("copilot_readFile"),
+    // the references' own paths, with no names: location, bare path, bare fsPath; and a label holding a backtick
+    vsText("See "),
+    ref({ location: { uri: uri(path.join(p, "x", "loc.js")) } }),
+    vsText(" "),
+    ref({ path: path.join(p, "only.js") }),
+    vsText(" "),
+    ref({ fsPath: path.join(p, "fs.js") }),
+    vsText(" "),
+    ref({ name: "a`b" }),
+    vsText(" "),
+    ref({ name: "`c" }),
+  ], { result: {} });
+  vscodeFile(w, p, "fences", [vs0({ version: 3, requests: [fenced] })]);
+  const fd = run(w, ["digest", "vscode", "fences"]);
+  const ft = sections(fd.out)["Latest turns"];
+  const ind = (t) => t.replace(/\n/g, "\n  "); // the digest indents a turn's continuation lines
+  check(fd.code === 0 && ft.includes(ind(`A\n${blocks[0]}\nB\n${blocks[1]}\nC\n${blocks[2]}\nD\n`)), `vscode fences: blocks must survive byte for byte\n${ft}`);
+  check(ft.includes("\n  E\n  ```\n  F") && !ft.includes("```js\n\n```"), `vscode fences: empty fence with an info string goes, an unclosed one stays\n${ft}`);
+  check(ft.includes(`See \`${path.join("x", "loc.js")}\` \`only.js\` \`fs.js\` \`\`a\`b\`\` \`\` \`c \`\``), `vscode fences: reference paths and backtick labels\n${ft}`);
   // a last request with a result is not mid-turn; a .json snapshot reads like the log
   vscodeFile(w, p, "calm", vsSimple("Hello"));
   check(/Ended mid-turn: no\n/.test(run(w, ["digest", "vscode", "calm"]).out), "vscode digest: last request has a result → not mid-turn");
