@@ -54,6 +54,17 @@ import {
   stripCodexConfigBlock,
   syncCodexConfig,
 } from "../common/.agent-kit/sync/toml.mjs";
+import {
+  classifyClaudeSettingsSeed,
+  classifyCodexConfigSeed,
+  classifyContextSeed,
+  classifySeed,
+  formatStackList,
+  inspectInstallState,
+  parseInstallArgs,
+  readStackModules,
+  resolveSeedBaseline,
+} from "../install.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const coreRoot = path.join(here, "..");
@@ -176,6 +187,9 @@ const cleanEnv = { ...process.env };
 for (const k of Object.keys(cleanEnv)) {
   if (k.startsWith("GIT_")) delete cleanEnv[k];
 }
+// Isolate test git repos from developer global ignores (e.g. ~/.gitignore ignoring .claude/.codex).
+cleanEnv.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : "/dev/null";
+cleanEnv.GIT_CONFIG_NOSYSTEM = "1";
 const gitCfg = { env: cleanEnv };
 
 check(execGit(repo, ["init", "-q", "-b", "main"], gitCfg).status === 0, "execGit handles spaces and shell metacharacters safely");
@@ -1350,6 +1364,351 @@ if (process.platform !== "win32" && typeof process.getuid === "function" && proc
   }
   check(tomlWriteFailed && fs.readFileSync(roToml, "utf8") === "project_doc_max_bytes = 0\n", "failed syncCodexConfig atomic write leaves original config.toml intact");
 }
+
+// ---- T5.1 & T5.2 (Slice 5 Phase 1): Read-only resolution, skip guard, external stacks & seed baseline ----
+
+const installMjsPath = path.join(coreRoot, "install.mjs");
+const installShPath = path.join(coreRoot, "install.sh");
+
+// 1. CLI --list and --help match core/install.sh
+const mjsHelp = spawnSync(process.execPath, [installMjsPath, "--help"], { encoding: "utf8" });
+check(mjsHelp.status === 0 && mjsHelp.stdout.includes("USAGE"), "install.mjs --help exits 0");
+const mjsNoArgs = spawnSync(process.execPath, [installMjsPath], { encoding: "utf8" });
+check(mjsNoArgs.status === EXIT_USAGE && mjsNoArgs.stdout.includes("USAGE"), "install.mjs with no args exits 2");
+const mjsList = spawnSync(process.execPath, [installMjsPath, "--list"], { encoding: "utf8" });
+const shList = spawnSync(installShPath, ["--list"], { encoding: "utf8" });
+check(mjsList.status === 0 && mjsList.stdout === shList.stdout, "install.mjs --list matches core/install.sh --list byte-for-byte");
+
+// 2. External --stacks roots (repeatable, deduplicated, duplicate stack refused before writes)
+const extRoot1 = path.join(tmp, "ext-stacks-1");
+const extRoot2 = path.join(tmp, "ext-stacks-2");
+fs.mkdirSync(path.join(extRoot1, "acme", "context"), { recursive: true });
+fs.writeFileSync(
+  path.join(extRoot1, "acme", "stack.yml"),
+  "name: acme\ndescription: Acme stack.\nlayers:\n  - backend\nmodules:\n  # comment\n  - acme-core # inline\n  - acme-web\ncontext:\n  - architecture.md\n",
+);
+fs.writeFileSync(path.join(extRoot1, "acme", "context", "architecture.md"), "# Acme arch v1\n");
+fs.mkdirSync(path.join(extRoot2, "acme"), { recursive: true });
+fs.writeFileSync(path.join(extRoot2, "acme", "stack.yml"), "name: acme\ndescription: Duplicate.\n");
+
+check(
+  JSON.stringify(readStackModules(extRoot1, "acme")) === JSON.stringify(["acme-core", "acme-web"]),
+  "readStackModules parses YAML list items and ignores comments/blanks",
+);
+
+const listWithExt = formatStackList([path.join(coreRoot, "stacks"), extRoot1, extRoot2], coreRoot);
+check(listWithExt.includes("(duplicate — install refuses)"), "formatStackList flags duplicate stack names");
+
+// Passing the same --stacks root twice (or via symlink) deduplicates instead of flagging a duplicate
+const installTarget = path.join(tmp, "ro-install-target");
+fs.mkdirSync(installTarget);
+const extRoot1Link = path.join(tmp, "ext-stacks-1-link");
+fs.symlinkSync(extRoot1, extRoot1Link);
+const parsedDedup = parseInstallArgs(["acme", installTarget, "--stacks", extRoot1, "--stacks", extRoot1Link], {
+  srcDir: coreRoot,
+  cwd: tmp,
+});
+check(parsedDedup.action === "install" && parsedDedup.stackRoot === fs.realpathSync(extRoot1), "repeated and symlinked --stacks root deduplicates");
+
+// CLI --stacks <dir> --list and --list --stacks <dir> both match core/install.sh
+const mjsListExt1 = spawnSync(process.execPath, [installMjsPath, "--stacks", extRoot1, "--list"], { encoding: "utf8" });
+const shListExt1 = spawnSync(installShPath, ["--stacks", extRoot1, "--list"], { encoding: "utf8" });
+const mjsListExt2 = spawnSync(process.execPath, [installMjsPath, "--list", "--stacks", extRoot1], { encoding: "utf8" });
+check(mjsListExt1.status === 0 && mjsListExt1.stdout === shListExt1.stdout, "install.mjs --stacks <dir> --list matches core/install.sh");
+check(mjsListExt2.status === 0 && mjsListExt2.stdout === shListExt1.stdout, "install.mjs --list --stacks <dir> matches core/install.sh");
+
+// Missing LICENSE or NOTICE refused before writes
+const noLicKit = path.join(tmp, "no-lic-kit");
+fs.mkdirSync(path.join(noLicKit, "stacks", "generic"), { recursive: true });
+fs.writeFileSync(path.join(noLicKit, "stacks", "generic", "stack.yml"), "name: generic\ndescription: Generic\n");
+let noLicErr = null;
+try { parseInstallArgs(["generic", installTarget], { srcDir: noLicKit, cwd: tmp }); } catch (e) { noLicErr = e; }
+check(noLicErr instanceof PreflightError && noLicErr.message.includes("LICENSE"), "missing LICENSE refused before writes");
+
+// Duplicate stack across two distinct roots refuses cleanly with exit 2
+let dupErr = null;
+try {
+  parseInstallArgs(["acme", installTarget, "--stacks", extRoot1, "--stacks", extRoot2], { srcDir: coreRoot, cwd: tmp });
+} catch (err) {
+  dupErr = err;
+}
+check(dupErr instanceof PreflightError && dupErr.code === EXIT_USAGE && dupErr.message.includes("more than one stacks root"), "duplicate stack across roots refused");
+
+// Unknown stack, missing target, regular file target, broken symlink target, empty/flag --stacks, unknown flag all throw PreflightError(2)
+const regularFileTarget = path.join(tmp, "not-a-dir.txt");
+fs.writeFileSync(regularFileTarget, "x\n");
+const brokenTargetLink = path.join(tmp, "broken-target-link");
+fs.symlinkSync(path.join(tmp, "no-such-target"), brokenTargetLink);
+for (const badArgs of [
+  ["no-such-stack", installTarget],
+  ["generic", path.join(tmp, "missing-target")],
+  ["generic", regularFileTarget],
+  ["generic", brokenTargetLink],
+  ["generic", installTarget, "--stacks", path.join(tmp, "missing-root")],
+  ["generic", installTarget, "--stacks", ""],
+  ["generic", installTarget, "--stacks", "--list"],
+  ["generic", installTarget, "--bogus-flag"],
+  ["generic"],
+]) {
+  let errCaught = null;
+  try { parseInstallArgs(badArgs, { srcDir: coreRoot, cwd: tmp }); } catch (e) { errCaught = e; }
+  check(errCaught instanceof PreflightError && errCaught.code === EXIT_USAGE, `parseInstallArgs rejects ${JSON.stringify(badArgs)}`);
+}
+
+// 3. Git provenance, skip guard, dirty tree, residue, sentinel repair, legacy prefix fallback & seed classification
+const simRepo = path.join(tmp, "sim-kit-repo");
+const simCore = path.join(simRepo, "core");
+fs.mkdirSync(path.join(simCore, "common", ".claude"), { recursive: true });
+fs.mkdirSync(path.join(simCore, "common", ".codex"), { recursive: true });
+fs.mkdirSync(path.join(simCore, "stacks", "demo", "context"), { recursive: true });
+fs.mkdirSync(path.join(simCore, "stacks", "other", "context"), { recursive: true });
+fs.writeFileSync(path.join(simCore, "LICENSE"), "MIT\n");
+fs.writeFileSync(path.join(simCore, "NOTICE"), "NOTICE\n");
+fs.writeFileSync(path.join(simCore, "stacks", "demo", "stack.yml"), "name: demo\ndescription: Demo\n");
+fs.writeFileSync(path.join(simCore, "stacks", "other", "stack.yml"), "name: other\ndescription: Other\n");
+
+// Commit 1 (legacy unprefixed layout before moving into core/)
+execGit(simRepo, ["init", "-q", "-b", "main"], gitCfg);
+execGit(simRepo, ["config", "user.name", "T"], gitCfg);
+execGit(simRepo, ["config", "user.email", "t@e.t"], gitCfg);
+execGit(simRepo, ["config", "commit.gpgsign", "false"], gitCfg);
+fs.mkdirSync(path.join(simRepo, "common", ".claude"), { recursive: true });
+fs.mkdirSync(path.join(simRepo, "stacks", "demo", "context"), { recursive: true });
+fs.writeFileSync(path.join(simRepo, "common", ".claude", "CLAUDE.md"), "# Seed v1\n");
+fs.writeFileSync(path.join(simRepo, "stacks", "demo", "context", "architecture.md"), "# Demo arch v1\n");
+execGit(simRepo, ["add", "."], gitCfg);
+execGit(simRepo, ["commit", "-q", "-m", "v1 unprefixed"], gitCfg);
+const v1Sha = gitShortHead(simRepo, gitCfg);
+
+// Commit 2 (moved into core/ with updated seeds)
+fs.writeFileSync(path.join(simCore, "common", ".claude", "CLAUDE.md"), "# Seed v2\n");
+fs.writeFileSync(path.join(simCore, "common", ".claude", "settings.json"), '{\n  "permissions": {"allow": ["Bash(ls:*)"]}\n}\n');
+fs.writeFileSync(path.join(simCore, "common", ".codex", "config.toml"), "project_doc_max_bytes = 0\n");
+fs.writeFileSync(path.join(simCore, "stacks", "demo", "context", "architecture.md"), "# Demo arch v2\n");
+fs.writeFileSync(path.join(simCore, "stacks", "other", "context", "architecture.md"), "# Other arch v2\n");
+fs.rmSync(path.join(simRepo, "common"), { recursive: true, force: true });
+fs.rmSync(path.join(simRepo, "stacks"), { recursive: true, force: true });
+execGit(simRepo, ["add", "-A"], gitCfg);
+execGit(simRepo, ["commit", "-q", "-m", "v2 moved under core/"], gitCfg);
+const v2Sha = gitShortHead(simCore, gitCfg);
+
+// Verify legacy unprefixed baseline lookup, Windows backslash normalization, and missing-history fallback
+const legacyPrev = { exists: true, stack: "demo", version: v1Sha, source: simCore, stackSource: "", stackVersion: "" };
+const legacyKitBase = resolveSeedBaseline("kit", "common/.claude/CLAUDE.md", { srcDir: simCore, prev: legacyPrev, gitOpts: gitCfg });
+check(legacyKitBase !== null && legacyKitBase.buf.toString("utf8") === "# Seed v1\n", "resolveSeedBaseline falls back to unprefixed path for legacy kit stamps");
+const winRelBase = resolveSeedBaseline("kit", "common\\.claude\\CLAUDE.md", { srcDir: simCore, prev: legacyPrev, gitOpts: gitCfg });
+check(winRelBase !== null && winRelBase.buf.toString("utf8") === "# Seed v1\n", "resolveSeedBaseline normalizes Windows backslashes for git specs");
+const legacyStackBase = resolveSeedBaseline("stack", "demo/context/architecture.md", { srcDir: simCore, prev: legacyPrev, gitOpts: gitCfg });
+check(legacyStackBase !== null && legacyStackBase.buf.toString("utf8") === "# Demo arch v1\n", "resolveSeedBaseline falls back to unprefixed stacks/ path for old stamps without stack_source");
+const missingHistPrev = { ...legacyPrev, version: "deadbeef" };
+check(
+  resolveSeedBaseline("kit", "common/.claude/CLAUDE.md", { srcDir: simCore, prev: missingHistPrev, gitOpts: gitCfg }) === null,
+  "resolveSeedBaseline returns null on missing history SHA (treated as edited)",
+);
+
+// External stack repo history: live stackSource resolves against external repo, vanished falls back to kit history
+const extGitRepo = path.join(tmp, "ext-git-stacks");
+fs.mkdirSync(path.join(extGitRepo, "extstack", "context"), { recursive: true });
+fs.writeFileSync(path.join(extGitRepo, "extstack", "stack.yml"), "name: extstack\ndescription: Ext\n");
+fs.writeFileSync(path.join(extGitRepo, "extstack", "context", "architecture.md"), "# Ext v1\n");
+execGit(extGitRepo, ["init", "-q", "-b", "main"], gitCfg);
+execGit(extGitRepo, ["config", "user.name", "T"], gitCfg);
+execGit(extGitRepo, ["config", "user.email", "t@e.t"], gitCfg);
+execGit(extGitRepo, ["config", "commit.gpgsign", "false"], gitCfg);
+execGit(extGitRepo, ["add", "."], gitCfg);
+execGit(extGitRepo, ["commit", "-q", "-m", "ext v1"], gitCfg);
+const extV1 = gitShortHead(extGitRepo, gitCfg);
+const extPrev = { exists: true, stack: "extstack", version: v2Sha, source: simCore, stackSource: extGitRepo, stackVersion: extV1 };
+const extBase = resolveSeedBaseline("stack", "extstack/context/architecture.md", { srcDir: simCore, prev: extPrev, gitOpts: gitCfg });
+check(extBase !== null && extBase.buf.toString("utf8") === "# Ext v1\n", "resolveSeedBaseline reads external stack repo history");
+
+// Reset classifies as "reset" even when destination is absent (matching install.sh seed_once)
+check(
+  classifySeed({
+    srcFile: path.join(simCore, "common", ".claude", "CLAUDE.md"),
+    destFile: path.join(tmp, "absent-seed-dest.md"),
+    resetDefaults: true,
+    srcDir: simCore,
+    prev: legacyPrev,
+    gitOpts: gitCfg,
+  }).action === "reset",
+  "classifySeed returns reset when resetDefaults=true even if destFile is absent",
+);
+
+// Seed classification: untouched v1 seed refreshes; edited seed keeps; stack switch replaces untouched old-stack seed and keeps+warns edited
+const simTarget = path.join(tmp, "sim-target");
+fs.mkdirSync(path.join(simTarget, ".claude"), { recursive: true });
+fs.mkdirSync(path.join(simTarget, ".codex"), { recursive: true });
+fs.mkdirSync(path.join(simTarget, ".agent-kit-local", "context"), { recursive: true });
+fs.writeFileSync(path.join(simTarget, ".claude", "CLAUDE.md"), "# Seed v1\n");
+check(
+  classifySeed({
+    srcFile: path.join(simCore, "common", ".claude", "CLAUDE.md"),
+    destFile: path.join(simTarget, ".claude", "CLAUDE.md"),
+    rel: "common/.claude/CLAUDE.md",
+    kind: "kit",
+    srcDir: simCore,
+    prev: legacyPrev,
+    gitOpts: gitCfg,
+  }).action === "refresh",
+  "untouched legacy seed classifies as refresh",
+);
+fs.writeFileSync(path.join(simTarget, ".claude", "CLAUDE.md"), "# Custom project edit\n");
+check(
+  classifySeed({
+    srcFile: path.join(simCore, "common", ".claude", "CLAUDE.md"),
+    destFile: path.join(simTarget, ".claude", "CLAUDE.md"),
+    rel: "common/.claude/CLAUDE.md",
+    kind: "kit",
+    srcDir: simCore,
+    prev: legacyPrev,
+    gitOpts: gitCfg,
+  }).action === "keep",
+  "edited seed classifies as keep",
+);
+
+// Block-blind codex config.toml and key-blind claude settings.json classify as up-to-date despite generated parts
+fs.writeFileSync(
+  path.join(simTarget, ".codex", "config.toml"),
+  `${CODEX_BLOCK_OPEN_NODE}\ndeveloper_instructions = '''\nbody\n'''\n${CODEX_BLOCK_CLOSE}\nproject_doc_max_bytes = 0\n`,
+);
+check(
+  classifyCodexConfigSeed({
+    srcFile: path.join(simCore, "common", ".codex", "config.toml"),
+    destFile: path.join(simTarget, ".codex", "config.toml"),
+    rel: "common/.codex/config.toml",
+    srcDir: simCore,
+    prev: legacyPrev,
+    gitOpts: gitCfg,
+  }).action === "up-to-date",
+  "classifyCodexConfigSeed ignores generated block",
+);
+fs.writeFileSync(
+  path.join(simTarget, ".claude", "settings.json"),
+  '{\n  "permissions": {"allow": ["Bash(ls:*)"]},\n  "claudeMdExcludes": ["**/x/CLAUDE.md"]\n}\n',
+);
+check(
+  classifyClaudeSettingsSeed({
+    srcFile: path.join(simCore, "common", ".claude", "settings.json"),
+    destFile: path.join(simTarget, ".claude", "settings.json"),
+    rel: "common/.claude/settings.json",
+    srcDir: simCore,
+    prev: legacyPrev,
+    gitOpts: gitCfg,
+  }).action === "up-to-date",
+  "classifyClaudeSettingsSeed ignores claudeMdExcludes",
+);
+
+// Context switch: untouched v1 demo seed -> replace-prev-stack; edited -> keep-prev-stack-edited
+fs.writeFileSync(path.join(simTarget, ".agent-kit-local", "context", "architecture.md"), "# Demo arch v1\n");
+check(
+  classifyContextSeed({
+    srcFile: path.join(simCore, "stacks", "other", "context", "architecture.md"),
+    destFile: path.join(simTarget, ".agent-kit-local", "context", "architecture.md"),
+    basename: "architecture.md",
+    stack: "other",
+    stackRoots: [path.join(simCore, "stacks")],
+    srcDir: simCore,
+    prev: legacyPrev,
+    gitOpts: gitCfg,
+  }).action === "replace-prev-stack",
+  "stack switch classifies untouched previous-stack context as replace-prev-stack",
+);
+fs.writeFileSync(path.join(simTarget, ".agent-kit-local", "context", "architecture.md"), "# Project custom arch\n");
+check(
+  classifyContextSeed({
+    srcFile: path.join(simCore, "stacks", "other", "context", "architecture.md"),
+    destFile: path.join(simTarget, ".agent-kit-local", "context", "architecture.md"),
+    basename: "architecture.md",
+    stack: "other",
+    stackRoots: [path.join(simCore, "stacks")],
+    srcDir: simCore,
+    prev: legacyPrev,
+    gitOpts: gitCfg,
+  }).action === "keep-prev-stack-edited",
+  "stack switch classifies edited previous-stack context as keep-prev-stack-edited",
+);
+
+// Skip guard: matching stamp + intact sentinels skips; missing sentinel triggers repair; add-on residue blocks skip; dirty blocks skip; --force overrides
+const simStacksPhys = fs.realpathSync(path.join(simCore, "stacks"));
+for (const s of [
+  ".agent-kit/common/process/shell-hygiene.md",
+  ".agent-kit/common/conventions/placeholder.md",
+  ".claude/skills/backend/SKILL.md",
+  ".codex/skills/backend/SKILL.md",
+  ".codex/Makefile",
+]) {
+  fs.mkdirSync(path.dirname(path.join(simTarget, ...s.split("/"))), { recursive: true });
+  fs.writeFileSync(path.join(simTarget, ...s.split("/")), "ok\n");
+}
+fs.writeFileSync(
+  path.join(simTarget, ".synced-from"),
+  `stack: demo\nversion: ${v2Sha}\nsource: ${simCore}\ninstalled: 2026-12-28T00:00:00Z\nstack_source: ${simStacksPhys}\nstack_version: ${v2Sha}\n`,
+);
+const simReq = parseInstallArgs(["demo", simTarget], { srcDir: simCore, cwd: tmp });
+const stClean = inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg });
+check(stClean.shouldSkip && !stClean.repairNeeded, "matching clean stamp with intact sentinels skips");
+
+const stForce = inspectInstallState({ ...simReq, force: true }, { srcDir: simCore, gitOpts: gitCfg });
+check(!stForce.shouldSkip, "--force overrides skip guard");
+
+// Add-on residue blocks skip
+fs.mkdirSync(path.join(simTarget, ".claude", "skills", "addon"), { recursive: true });
+fs.writeFileSync(path.join(simTarget, ".claude", "skills", "addon", ".synced-from"), "skill: addon\n");
+const stResidue = inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg });
+check(!stResidue.shouldSkip && stResidue.addonResidue, "stamped add-on skill blocks skip guard");
+fs.rmSync(path.join(simTarget, ".claude", "skills", "addon"), { recursive: true, force: true });
+
+// Missing sentinel triggers repair instead of skipping
+fs.unlinkSync(path.join(simTarget, ".codex", "Makefile"));
+const stDamaged = inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg });
+check(!stDamaged.shouldSkip && stDamaged.repairNeeded && stDamaged.missingSentinels.includes(".codex/Makefile"), "missing sentinel triggers repair instead of skip");
+fs.writeFileSync(path.join(simTarget, ".codex", "Makefile"), "ok\n");
+
+// Dirty kit checkout blocks skip
+fs.writeFileSync(path.join(simCore, "dirty.tmp"), "x\n");
+const stDirty = inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg });
+check(!stDirty.shouldSkip && stDirty.kitDirty, "dirty kit checkout blocks skip guard");
+fs.unlinkSync(path.join(simCore, "dirty.tmp"));
+
+// --reset-defaults, .user-kit residue, .codex/skills stamped residue, broken-symlink sentinel, different stack_source,
+// ignored external stacks root, dirty external stacks root, and unversioned kit all block skip
+check(!inspectInstallState({ ...simReq, resetDefaults: true }, { srcDir: simCore, gitOpts: gitCfg }).shouldSkip, "--reset-defaults overrides skip guard");
+
+fs.mkdirSync(path.join(simTarget, ".user-kit"), { recursive: true });
+check(!inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg }).shouldSkip, ".user-kit directory blocks skip guard");
+fs.rmSync(path.join(simTarget, ".user-kit"), { recursive: true, force: true });
+
+fs.mkdirSync(path.join(simTarget, ".codex", "skills", "codex-addon"), { recursive: true });
+fs.writeFileSync(path.join(simTarget, ".codex", "skills", "codex-addon", ".synced-from"), "skill: codex-addon\n");
+check(!inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg }).shouldSkip, ".codex/skills stamped add-on blocks skip guard");
+fs.rmSync(path.join(simTarget, ".codex", "skills", "codex-addon"), { recursive: true, force: true });
+
+fs.unlinkSync(path.join(simTarget, ".codex", "Makefile"));
+fs.symlinkSync(path.join(tmp, "no-such-makefile"), path.join(simTarget, ".codex", "Makefile"));
+check(inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg }).repairNeeded, "broken-symlink sentinel triggers repair");
+fs.unlinkSync(path.join(simTarget, ".codex", "Makefile"));
+fs.writeFileSync(path.join(simTarget, ".codex", "Makefile"), "ok\n");
+
+// Ignored stacks root inside enclosing git repo reads as unversioned (never skips)
+fs.writeFileSync(path.join(simRepo, ".gitignore"), "ignored-stacks/\n");
+fs.mkdirSync(path.join(simRepo, "ignored-stacks", "ign", "context"), { recursive: true });
+fs.writeFileSync(path.join(simRepo, "ignored-stacks", "ign", "stack.yml"), "name: ign\ndescription: Ignored\n");
+const ignReq = parseInstallArgs(["ign", simTarget, "--stacks", path.join(simRepo, "ignored-stacks")], { srcDir: simCore, cwd: tmp });
+check(inspectInstallState(ignReq, { srcDir: simCore, gitOpts: gitCfg }).stackVersion === "unversioned", "ignored stacks root inside git repo reports unversioned");
+fs.unlinkSync(path.join(simRepo, ".gitignore"));
+fs.rmSync(path.join(simRepo, "ignored-stacks"), { recursive: true, force: true });
+
+// Dirty external stacks root while kit is clean blocks skip
+fs.writeFileSync(path.join(extGitRepo, "dirty.txt"), "d\n");
+const extReq = parseInstallArgs(["extstack", simTarget, "--stacks", extGitRepo], { srcDir: simCore, cwd: tmp });
+const stExtDirty = inspectInstallState(extReq, { srcDir: simCore, gitOpts: gitCfg });
+check(!stExtDirty.shouldSkip && !stExtDirty.kitDirty && stExtDirty.stackDirty, "dirty external stacks root blocks skip even when kit is clean");
+fs.unlinkSync(path.join(extGitRepo, "dirty.txt"));
+
+// Missing .synced-from blocks skip
+fs.unlinkSync(path.join(simTarget, ".synced-from"));
+check(!inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg }).shouldSkip, "missing .synced-from blocks skip guard");
 
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failures) {
