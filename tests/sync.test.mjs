@@ -31,8 +31,15 @@ import {
   safeRemoveOwned,
   writeFileAtomic,
 } from "../common/.agent-kit/sync/runtime.mjs";
+import {
+  syncAddonSkills,
+  syncCopilotInstructions,
+  syncCursorRule,
+  syncMainContext,
+} from "../common/.agent-kit/sync/generate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const coreRoot = path.join(here, "..");
 const runtimePath = path.join(here, "..", "common", ".agent-kit", "sync", "runtime.mjs");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sync-test-")));
 
@@ -265,6 +272,189 @@ check(!fs.existsSync(linkedOwned) && fs.existsSync(extSecret), "safeRemoveOwned 
 // physicalDir returns physical path and null for absent paths
 check(physicalDir(projDir) === fs.realpathSync(projDir), "physicalDir resolves existing dir");
 check(physicalDir(path.join(tmp, "does-not-exist")) === null, "physicalDir returns null for missing path");
+
+// ---- T3.1 & T3.2 (Phase 1): Context, add-on pointers, Cursor rule, Copilot backup parity vs Make ----
+
+function seedInstalledTree(dest) {
+  fs.mkdirSync(path.join(dest, ".agent-kit", "common", "process"), { recursive: true });
+  fs.mkdirSync(path.join(dest, ".agent-kit-local", "context"), { recursive: true });
+  fs.mkdirSync(path.join(dest, ".codex", "skills", "backend"), { recursive: true });
+  fs.copyFileSync(
+    path.join(coreRoot, "common", ".codex", "Makefile"),
+    path.join(dest, ".codex", "Makefile"),
+  );
+  for (const f of ["planning.md", "agent-dispatch.md", "shell-hygiene.md", "terminology.md"]) {
+    fs.copyFileSync(
+      path.join(coreRoot, "common", ".agent-kit", "common", "process", f),
+      path.join(dest, ".agent-kit", "common", "process", f),
+    );
+  }
+  fs.copyFileSync(
+    path.join(coreRoot, "stacks", "generic", "context", "build-commands.md"),
+    path.join(dest, ".agent-kit-local", "context", "build-commands.md"),
+  );
+  fs.copyFileSync(
+    path.join(coreRoot, "stacks", "generic", "context", "architecture.md"),
+    path.join(dest, ".agent-kit-local", "context", "architecture.md"),
+  );
+  fs.copyFileSync(
+    path.join(coreRoot, "common", ".codex", "skills", "backend", "SKILL.md"),
+    path.join(dest, ".codex", "skills", "backend", "SKILL.md"),
+  );
+  // Two add-on skills (non-alphabetical creation order) plus an empty dir without SKILL.md
+  for (const [name, desc] of [
+    ["zeta-addon", "Zeta workflow for custom checks — UTF-8 café."],
+    ["alpha-addon", "Alpha helper with colon: stays intact."],
+  ]) {
+    fs.mkdirSync(path.join(dest, ".codex", "skills", name), { recursive: true });
+    fs.writeFileSync(
+      path.join(dest, ".codex", "skills", name, "SKILL.md"),
+      `---\nname: ${name}\ndescription: ${desc}\n---\nBody.\n`,
+    );
+  }
+  fs.mkdirSync(path.join(dest, ".codex", "skills", "empty-dir"), { recursive: true });
+  // Hidden dir (.disabled) must be ignored like shell glob `skills/*/`
+  fs.mkdirSync(path.join(dest, ".codex", "skills", ".hidden-addon"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dest, ".codex", "skills", ".hidden-addon", "SKILL.md"),
+    "---\nname: hidden-addon\ndescription: Must not appear.\n---\nBody.\n",
+  );
+  // Symlinked add-on skill directory + broken symlink
+  const extSkill = path.join(tmp, "external-symlink-skill");
+  if (!fs.existsSync(extSkill)) {
+    fs.mkdirSync(extSkill, { recursive: true });
+    fs.writeFileSync(
+      path.join(extSkill, "SKILL.md"),
+      "---\nname: linked-addon\ndescription: Symlinked skill discovered.\n---\nBody.\n",
+    );
+  }
+  fs.symlinkSync(extSkill, path.join(dest, ".codex", "skills", "linked-addon"));
+  fs.symlinkSync(path.join(tmp, "no-such-skill-dir"), path.join(dest, ".codex", "skills", "broken-addon"));
+}
+
+const makeDir = path.join(tmp, "gen-make");
+const nodeDir = path.join(tmp, "gen-node");
+seedInstalledTree(makeDir);
+seedInstalledTree(nodeDir);
+
+// Pre-existing project-owned copilot-instructions.md with custom mode to verify backup semantics
+for (const d of [makeDir, nodeDir]) {
+  fs.mkdirSync(path.join(d, ".github"), { recursive: true });
+  const cp = path.join(d, ".github", "copilot-instructions.md");
+  fs.writeFileSync(cp, "# House rules\n\nUse pnpm.\n", { mode: 0o640 });
+  if (process.platform !== "win32") fs.chmodSync(cp, 0o640);
+}
+
+function runNodePhase1(d) {
+  syncMainContext(d);
+  syncAddonSkills(d);
+  syncCursorRule(d);
+  return syncCopilotInstructions(d);
+}
+
+const firstCopilot = runNodePhase1(nodeDir);
+check(firstCopilot.warnings.length === 1 && firstCopilot.warnings[0].includes(".pre-agent-kit"), "first Copilot sync warns about backup");
+check(
+  fs.readFileSync(path.join(nodeDir, ".github", "copilot-instructions.md.pre-agent-kit"), "utf8") === "# House rules\n\nUse pnpm.\n",
+  "first Copilot sync preserves project-owned copilot-instructions.md",
+);
+if (process.platform !== "win32") {
+  check(
+    (fs.statSync(path.join(nodeDir, ".github", "copilot-instructions.md.pre-agent-kit")).mode & 0o777) === 0o640,
+    "Copilot backup preserves source file mode (0640)",
+  );
+}
+
+// Verify hidden dir skipped, symlinked dir included, broken symlink skipped, and duplicate syncAddonSkills is idempotent
+const agentsOnce = fs.readFileSync(path.join(nodeDir, ".codex", "AGENTS.md"), "utf8");
+check(agentsOnce.includes("skills/linked-addon/SKILL.md"), "symlinked add-on skill discovered");
+check(!agentsOnce.includes(".hidden-addon") && !agentsOnce.includes("broken-addon"), "hidden dir and broken symlink skipped");
+const repeatAddon = syncAddonSkills(nodeDir);
+check(repeatAddon.added.length === 0, "repeat syncAddonSkills without syncMainContext is idempotent");
+check(
+  (fs.readFileSync(path.join(nodeDir, ".codex", "AGENTS.md"), "utf8").match(/^## Additional Skills/gm) ?? []).length === 1,
+  "## Additional Skills heading is never duplicated",
+);
+
+// Edit context pair (UTF-8 + CRLF) and regenerate twice without catalog access
+for (const d of [makeDir, nodeDir]) {
+  fs.appendFileSync(path.join(d, ".agent-kit-local", "context", "architecture.md"), "\nCustom note: café naïve\r\n");
+}
+const secondCopilot = runNodePhase1(nodeDir);
+check(secondCopilot.warnings.length === 0 && secondCopilot.backupPath === null, "second Copilot sync produces no backup warning");
+check(
+  fs.readFileSync(path.join(nodeDir, ".github", "copilot-instructions.md.pre-agent-kit"), "utf8") === "# House rules\n\nUse pnpm.\n",
+  "second Copilot sync never overwrites .pre-agent-kit backup",
+);
+const agentsAfter2 = fs.readFileSync(path.join(nodeDir, ".codex", "AGENTS.md"));
+runNodePhase1(nodeDir);
+check(Buffer.compare(agentsAfter2, fs.readFileSync(path.join(nodeDir, ".codex", "AGENTS.md"))) === 0, "regenerating twice is byte-identical");
+
+// Byte-for-byte comparison against Make when make is installed
+const hasMake = spawnSync("make", ["--version"], { stdio: "ignore" }).status === 0;
+if (hasMake) {
+  const mk1 = spawnSync(
+    "make",
+    ["-C", path.join(makeDir, ".codex"), "sync-main-context", "sync-addon-skills", "sync-cursor-rule", "sync-copilot-instructions"],
+    { encoding: "utf8" },
+  );
+  check(mk1.status === 0, `Make phase-1 targets exited ${mk1.status}: ${mk1.stderr}`);
+  const mk2 = spawnSync(
+    "make",
+    ["-C", path.join(makeDir, ".codex"), "sync-main-context", "sync-addon-skills", "sync-cursor-rule", "sync-copilot-instructions"],
+    { encoding: "utf8" },
+  );
+  check(mk2.status === 0, `Make second run exited ${mk2.status}: ${mk2.stderr}`);
+
+  for (const rel of [
+    ".codex/AGENTS.md",
+    ".cursor/rules/agent-kit.mdc",
+    ".github/copilot-instructions.md",
+    ".github/copilot-instructions.md.pre-agent-kit",
+  ]) {
+    const bMake = fs.readFileSync(path.join(makeDir, ...rel.split("/")));
+    const bNode = fs.readFileSync(path.join(nodeDir, ...rel.split("/")));
+    check(Buffer.compare(bMake, bNode) === 0, `byte-for-byte parity vs Make failed for ${rel}`);
+  }
+}
+
+// CRLF SKILL.md descriptions never leak \r into AGENTS.md; fresh Copilot sync creates no backup
+const crlfDir = path.join(tmp, "gen-crlf-fresh");
+seedInstalledTree(crlfDir);
+fs.mkdirSync(path.join(crlfDir, ".codex", "skills", "crlf-addon"), { recursive: true });
+fs.writeFileSync(
+  path.join(crlfDir, ".codex", "skills", "crlf-addon", "SKILL.md"),
+  "\uFEFF---\r\nname: crlf-addon\r\ndescription: Clean CRLF description.\r\n---\r\nBody.\r\n",
+);
+fs.mkdirSync(path.join(crlfDir, ".codex", "skills", "crlf-empty"), { recursive: true });
+fs.writeFileSync(
+  path.join(crlfDir, ".codex", "skills", "crlf-empty", "SKILL.md"),
+  "---\r\nname: crlf-empty\r\ndescription:\r\n---\r\nBody.\r\n",
+);
+const freshCopilot = runNodePhase1(crlfDir);
+check(freshCopilot.backupPath === null && freshCopilot.warnings.length === 0, "fresh Copilot sync creates no backup or warning");
+check(!fs.existsSync(path.join(crlfDir, ".github", "copilot-instructions.md.pre-agent-kit")), "fresh Copilot sync leaves no .pre-agent-kit");
+const crlfAgents = fs.readFileSync(path.join(crlfDir, ".codex", "AGENTS.md"), "utf8");
+check(crlfAgents.includes("- `.codex/skills/crlf-addon/SKILL.md` - Clean CRLF description.\n"), "CRLF SKILL.md description strips CR cleanly");
+check(crlfAgents.includes("- `.codex/skills/crlf-empty/SKILL.md` - \n"), "empty CRLF SKILL.md description strips CR cleanly");
+check(!crlfAgents.includes("\r"), "AGENTS.md contains no stray CR from CRLF SKILL.md");
+
+// Missing Tier-0 doc fails fatally and leaves existing AGENTS.md and unmarked copilot-instructions.md intact (no backup created)
+const brokenDir = path.join(tmp, "gen-missing-tier0");
+seedInstalledTree(brokenDir);
+runNodePhase1(brokenDir);
+fs.writeFileSync(path.join(brokenDir, ".github", "copilot-instructions.md"), "# Unmarked user file\n");
+const prevAgents = fs.readFileSync(path.join(brokenDir, ".codex", "AGENTS.md"));
+const prevCopilot = fs.readFileSync(path.join(brokenDir, ".github", "copilot-instructions.md"));
+fs.unlinkSync(path.join(brokenDir, ".agent-kit-local", "context", "architecture.md"));
+let mainThrew = false;
+try { syncMainContext(brokenDir); } catch { mainThrew = true; }
+let copilotThrew = false;
+try { syncCopilotInstructions(brokenDir); } catch { copilotThrew = true; }
+check(mainThrew && copilotThrew, "missing Tier-0 doc fails fatally in syncMainContext and syncCopilotInstructions");
+check(Buffer.compare(prevAgents, fs.readFileSync(path.join(brokenDir, ".codex", "AGENTS.md"))) === 0, "failed syncMainContext leaves AGENTS.md intact");
+check(Buffer.compare(prevCopilot, fs.readFileSync(path.join(brokenDir, ".github", "copilot-instructions.md"))) === 0, "failed syncCopilotInstructions leaves unmarked copilot-instructions.md intact");
+check(!fs.existsSync(path.join(brokenDir, ".github", "copilot-instructions.md.pre-agent-kit")), "failed syncCopilotInstructions creates no spurious .pre-agent-kit backup");
 
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failures) {
