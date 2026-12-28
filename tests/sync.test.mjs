@@ -55,6 +55,7 @@ import {
   syncCodexConfig,
 } from "../common/.agent-kit/sync/toml.mjs";
 import {
+  applyInstall,
   classifyClaudeSettingsSeed,
   classifyCodexConfigSeed,
   classifyContextSeed,
@@ -1709,6 +1710,214 @@ fs.unlinkSync(path.join(extGitRepo, "dirty.txt"));
 // Missing .synced-from blocks skip
 fs.unlinkSync(path.join(simTarget, ".synced-from"));
 check(!inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg }).shouldSkip, "missing .synced-from blocks skip guard");
+
+// ---- T5.3 (Slice 5 Phase 2): Full apply lifecycle differential parity vs core/install.sh & recovery ----
+
+function snapshotTree(rootDir) {
+  const out = new Map();
+  const walk = (dir, relBase) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const full = path.join(dir, ent.name);
+      const rel = relBase ? `${relBase}/${ent.name}` : ent.name;
+      const lst = fs.lstatSync(full);
+      if (lst.isDirectory()) {
+        walk(full, rel);
+      } else if (lst.isFile()) {
+        out.set(rel, { buf: fs.readFileSync(full), mode: lst.mode & 0o777 });
+      }
+    }
+  };
+  walk(rootDir, "");
+  return out;
+}
+
+function normalizeSyncedFrom(buf) {
+  return buf.toString("utf8").replace(/^installed: .*$/m, "installed: <TS>");
+}
+
+// 1. Fresh install full tree byte-for-byte parity: core/install.mjs vs core/install.sh (same folder name so claudeMdExcludes matches!)
+const diffBaseA = path.join(tmp, "diff-a", "same-app");
+const diffBaseB = path.join(tmp, "diff-b", "same-app");
+fs.mkdirSync(diffBaseA, { recursive: true });
+fs.mkdirSync(diffBaseB, { recursive: true });
+
+// Pre-seed user files to test foreign instructions, Copilot backup, VS Code merge, project-owned planning & non-declared modules
+for (const d of [diffBaseA, diffBaseB]) {
+  fs.writeFileSync(path.join(d, "CLAUDE.md"), "# Root CLAUDE\n");
+  fs.writeFileSync(path.join(d, "AGENTS.md"), "# Root AGENTS\n");
+  fs.mkdirSync(path.join(d, ".github"), { recursive: true });
+  fs.writeFileSync(path.join(d, ".github", "copilot-instructions.md"), "# Existing Copilot\n");
+  fs.mkdirSync(path.join(d, ".vscode"), { recursive: true });
+  fs.writeFileSync(path.join(d, ".vscode", "settings.json"), '{\n  "editor.tabSize": 4\n}\n');
+  fs.mkdirSync(path.join(d, ".agent-kit-local", "planning"), { recursive: true });
+  fs.writeFileSync(path.join(d, ".agent-kit-local", "planning", "ROADMAP.md"), "# Keep me\n");
+  fs.mkdirSync(path.join(d, ".agent-kit-local", "modules", "project-own"), { recursive: true });
+  fs.writeFileSync(path.join(d, ".agent-kit-local", "modules", "project-own", "module.md"), "# Project own module\n");
+}
+
+// --check must write NOTHING to a fresh directory
+const dryTarget = path.join(tmp, "dry-target");
+fs.mkdirSync(dryTarget);
+const dryRun = spawnSync(process.execPath, [installMjsPath, "quarkus", dryTarget, "--check"], { encoding: "utf8" });
+check(dryRun.status === 0 && dryRun.stdout.includes("dry run") && fs.readdirSync(dryTarget).length === 0, "install.mjs --check writes nothing");
+
+// Build a genuinely isolated PATH holding ONLY node and git (no make, no python3!)
+function makeNodeAndGitOnlyEnv() {
+  const finder = process.platform === "win32" ? "where" : "which";
+  const gitLookup = spawnSync(finder, ["git"], { encoding: "utf8" });
+  const gitPath = ((gitLookup.stdout ?? "").split(/\r?\n/)[0] ?? "").trim();
+  if (process.platform === "win32") {
+    const dirs = [path.dirname(process.execPath), gitPath ? path.dirname(gitPath) : ""].filter(Boolean);
+    return makeEmptyPathEnv({ PATH: dirs.join(path.delimiter) });
+  }
+  const isolatedBin = path.join(tmp, "node-git-only-bin");
+  fs.mkdirSync(isolatedBin, { recursive: true });
+  const nodeLink = path.join(isolatedBin, "node");
+  const gitLink = path.join(isolatedBin, "git");
+  if (!fs.existsSync(nodeLink)) fs.symlinkSync(process.execPath, nodeLink);
+  if (!fs.existsSync(gitLink) && gitPath) fs.symlinkSync(gitPath, gitLink);
+  return makeEmptyPathEnv({ PATH: isolatedBin });
+}
+
+const nodeAndGitEnv = makeNodeAndGitOnlyEnv();
+if (process.platform !== "win32") {
+  check(spawnSync("make", ["--version"], { env: nodeAndGitEnv }).error?.code === "ENOENT", "isolated env genuinely excludes make");
+  check(spawnSync("python3", ["--version"], { env: nodeAndGitEnv }).error?.code === "ENOENT", "isolated env genuinely excludes python3");
+}
+
+const mjsInstall = spawnSync(process.execPath, [installMjsPath, "quarkus", diffBaseA], {
+  env: nodeAndGitEnv,
+  encoding: "utf8",
+});
+check(mjsInstall.status === 0 && mjsInstall.stdout.includes("Done."), `install.mjs quarkus failed: exit=${mjsInstall.status}\n${mjsInstall.stdout}\n${mjsInstall.stderr}`);
+
+if (hasMake && hasPython3) {
+  const shInstall = spawnSync(installShPath, ["quarkus", diffBaseB], { encoding: "utf8" });
+  check(shInstall.status === 0, `core/install.sh quarkus failed: ${shInstall.stderr}`);
+
+  const snapNode = snapshotTree(diffBaseA);
+  const snapSh = snapshotTree(diffBaseB);
+  const nodeKeys = [...snapNode.keys()].sort();
+  const shKeys = [...snapSh.keys()].sort();
+  check(JSON.stringify(nodeKeys) === JSON.stringify(shKeys), `installed file set differs: onlyNode=${nodeKeys.filter((k) => !snapSh.has(k))} onlySh=${shKeys.filter((k) => !snapNode.has(k))}`);
+  for (const rel of shKeys) {
+    if (!snapNode.has(rel)) continue;
+    if (rel === ".synced-from") {
+      check(
+        normalizeSyncedFrom(snapNode.get(rel).buf) === normalizeSyncedFrom(snapSh.get(rel).buf),
+        ".synced-from matches core/install.sh (modulo timestamp)",
+      );
+    } else {
+      check(
+        Buffer.compare(snapNode.get(rel).buf, snapSh.get(rel).buf) === 0,
+        `full install byte-for-byte parity failed on ${rel}`,
+      );
+    }
+    if (process.platform !== "win32") {
+      check(
+        snapNode.get(rel).mode === snapSh.get(rel).mode,
+        `file mode parity failed on ${rel}: Node=${snapNode.get(rel).mode.toString(8)} vs Sh=${snapSh.get(rel).mode.toString(8)}`,
+      );
+    }
+  }
+}
+
+// 2. Stack switch (quarkus -> spring-boot): untouched context replaced, edited context kept+warned
+fs.appendFileSync(path.join(diffBaseA, ".agent-kit-local", "context", "build-commands.md"), "\n# My custom build cmd\n");
+const switchRun = spawnSync(process.execPath, [installMjsPath, "spring-boot", diffBaseA], {
+  env: nodeAndGitEnv,
+  encoding: "utf8",
+});
+check(switchRun.status === 0, `stack switch failed: ${switchRun.stderr}`);
+check(switchRun.stdout.includes("replaced untouched 'quarkus' seed: .agent-kit-local/context/architecture.md"), "stack switch replaces untouched context seed");
+check(switchRun.stdout.includes("seeded by stack 'quarkus', edited since"), "stack switch keeps and warns on edited context seed");
+check(fs.readFileSync(path.join(diffBaseA, ".agent-kit-local", "context", "build-commands.md"), "utf8").includes("My custom build cmd"), "edited context preserved across stack switch");
+
+// 3. Declared stack modules + --reset-defaults scope + symlinked seed mode preservation + --check --reset-defaults cleanliness
+const modRoot = path.join(tmp, "ext-mod-root");
+fs.mkdirSync(path.join(modRoot, "modstack", "conventions", "backend"), { recursive: true });
+fs.mkdirSync(path.join(modRoot, "modstack", "context"), { recursive: true });
+fs.mkdirSync(path.join(modRoot, "modstack", "modules", "fw-core"), { recursive: true });
+fs.writeFileSync(
+  path.join(modRoot, "modstack", "stack.yml"),
+  "name: modstack\ndescription: Stack with module\nlayers:\n  - backend\ncontext:\n  - architecture.md\n  - build-commands.md\nmodules:\n  - fw-core\n",
+);
+fs.writeFileSync(path.join(modRoot, "modstack", "conventions", "backend", "code-style.md"), "# Style\n");
+fs.writeFileSync(path.join(modRoot, "modstack", "context", "architecture.md"), "# Arch\n");
+fs.writeFileSync(path.join(modRoot, "modstack", "context", "build-commands.md"), "# Build\n");
+fs.writeFileSync(path.join(modRoot, "modstack", "modules", "fw-core", "module.md"), "# FW core seed\n");
+
+fs.writeFileSync(path.join(diffBaseA, ".claude", "settings.local.json"), '{"local": true}\n');
+const modInstall = spawnSync(process.execPath, [installMjsPath, "modstack", diffBaseA, "--stacks", modRoot], {
+  env: nodeAndGitEnv,
+  encoding: "utf8",
+});
+check(modInstall.status === 0 && fs.readFileSync(path.join(diffBaseA, ".agent-kit-local", "modules", "fw-core", "module.md"), "utf8") === "# FW core seed\n", "declared stack module seeded");
+fs.writeFileSync(path.join(diffBaseA, ".agent-kit-local", "modules", "fw-core", "module.md"), "# Edited fw-core\n");
+
+// Symlinked seed with custom mode 0640 must survive --reset-defaults intact
+const symSeedReal = path.join(tmp, "real-cursor-perms.json");
+const symSeedLink = path.join(diffBaseA, ".cursor", "permissions.json");
+fs.writeFileSync(symSeedReal, '{"edited": true}\n', { mode: 0o640 });
+if (process.platform !== "win32") fs.chmodSync(symSeedReal, 0o640);
+fs.unlinkSync(symSeedLink);
+fs.symlinkSync(symSeedReal, symSeedLink);
+
+// --check --reset-defaults on a JSONC .vscode/settings.json must NOT emit stale JSONC warnings (it previews post-reset seed)
+fs.writeFileSync(path.join(diffBaseA, ".vscode", "settings.json"), '{\n  // comment\n  "chat.useClaudeMdFile": true\n}\n');
+const checkReset = spawnSync(
+  process.execPath,
+  [installMjsPath, "modstack", diffBaseA, "--stacks", modRoot, "--check", "--reset-defaults"],
+  { env: nodeAndGitEnv, encoding: "utf8" },
+);
+check(
+  checkReset.status === 0 && !checkReset.stdout.includes("vscode: could not merge") && checkReset.stdout.includes("vscode: skips CLAUDE.md, AGENTS.md"),
+  `--check --reset-defaults judges post-reset VS Code seed cleanly:\n${checkReset.stdout}`,
+);
+
+const modReset = spawnSync(process.execPath, [installMjsPath, "modstack", diffBaseA, "--stacks", modRoot, "--reset-defaults"], {
+  env: nodeAndGitEnv,
+  encoding: "utf8",
+});
+check(modReset.status === 0, `--reset-defaults failed: ${modReset.stderr}`);
+check(fs.lstatSync(symSeedLink).isSymbolicLink(), "--reset-defaults preserves symlink identity on seed files");
+if (process.platform !== "win32") {
+  check((fs.statSync(symSeedReal).mode & 0o777) === 0o640, "--reset-defaults preserves custom 0640 mode on symlinked seed");
+}
+check(fs.readFileSync(path.join(diffBaseA, ".agent-kit-local", "modules", "fw-core", "module.md"), "utf8") === "# FW core seed\n", "--reset-defaults resets declared stack module");
+check(fs.readFileSync(path.join(diffBaseA, ".agent-kit-local", "modules", "project-own", "module.md"), "utf8") === "# Project own module\n", "--reset-defaults preserves project-owned module");
+check(fs.readFileSync(path.join(diffBaseA, ".agent-kit-local", "planning", "ROADMAP.md"), "utf8") === "# Keep me\n", "--reset-defaults preserves planning");
+check(!fs.existsSync(path.join(diffBaseA, ".claude", "settings.local.json")), "--reset-defaults removes settings.local.json");
+
+// 4. 32 KiB Codex budget warning, advisory drift warning (exit 0), and mid-run failure + repair
+const bigTarget = path.join(tmp, "big-codex-target");
+fs.mkdirSync(path.join(bigTarget, ".agent-kit-local", "context"), { recursive: true });
+fs.writeFileSync(path.join(bigTarget, ".agent-kit-local", "context", "architecture.md"), `# Huge\n${"a".repeat(34000)}\n`);
+const bigRun = spawnSync(process.execPath, [installMjsPath, "generic", bigTarget], {
+  env: nodeAndGitEnv,
+  encoding: "utf8",
+});
+check(bigRun.status === 0 && bigRun.stdout.includes("over the kit's 32 KiB (32768-byte) budget"), "install.mjs warns when Codex AGENTS.md exceeds 32 KiB");
+
+const failTarget = path.join(tmp, "fail-repair-target");
+fs.mkdirSync(failTarget);
+let outBuf = "";
+let errBuf = "";
+const fakeOut = { write(s) { outBuf += s; } };
+const fakeErr = { write(s) { errBuf += s; } };
+const failReq = parseInstallArgs(["generic", failTarget], { srcDir: coreRoot, cwd: tmp });
+const failRes = applyInstall(failReq, {
+  srcDir: coreRoot,
+  stdout: fakeOut,
+  stderr: fakeErr,
+  syncGenerateFn() { throw new Error("simulated sync boom"); },
+});
+check(failRes.exitCode === 1 && errBuf.includes("FAILED PART-WAY") && errBuf.includes("--force"), "mid-run sync failure prints loud recovery notice");
+const repairRun = spawnSync(process.execPath, [installMjsPath, "generic", failTarget, "--force"], {
+  env: nodeAndGitEnv,
+  encoding: "utf8",
+});
+check(repairRun.status === 0 && fs.existsSync(path.join(failTarget, ".codex", "AGENTS.md")) && fs.existsSync(path.join(failTarget, ".synced-from")), "subsequent --force rerun repairs mid-run failure cleanly");
 
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failures) {
