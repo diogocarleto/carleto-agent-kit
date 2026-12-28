@@ -33,9 +33,13 @@ import {
 } from "../common/.agent-kit/sync/runtime.mjs";
 import {
   syncAddonSkills,
+  syncAntigravityAgents,
+  syncAntigravityRules,
+  syncCodeReviewerAgent,
   syncCopilotInstructions,
   syncCursorRule,
   syncMainContext,
+  validateSkills,
 } from "../common/.agent-kit/sync/generate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -455,6 +459,274 @@ check(mainThrew && copilotThrew, "missing Tier-0 doc fails fatally in syncMainCo
 check(Buffer.compare(prevAgents, fs.readFileSync(path.join(brokenDir, ".codex", "AGENTS.md"))) === 0, "failed syncMainContext leaves AGENTS.md intact");
 check(Buffer.compare(prevCopilot, fs.readFileSync(path.join(brokenDir, ".github", "copilot-instructions.md"))) === 0, "failed syncCopilotInstructions leaves unmarked copilot-instructions.md intact");
 check(!fs.existsSync(path.join(brokenDir, ".github", "copilot-instructions.md.pre-agent-kit")), "failed syncCopilotInstructions creates no spurious .pre-agent-kit backup");
+
+// ---- T3.2 (Phase 2): Antigravity rules & agents, Codex code-reviewer, validate-skills parity vs Make ----
+
+function seedFullInstalledTree(dest) {
+  fs.cpSync(path.join(coreRoot, "common", ".agent-kit"), path.join(dest, ".agent-kit"), { recursive: true });
+  fs.cpSync(path.join(coreRoot, "common", ".claude", "skills"), path.join(dest, ".claude", "skills"), { recursive: true });
+  fs.cpSync(path.join(coreRoot, "common", ".claude", "agents"), path.join(dest, ".claude", "agents"), { recursive: true });
+  fs.cpSync(path.join(coreRoot, "common", ".codex", "skills"), path.join(dest, ".codex", "skills"), { recursive: true });
+  fs.cpSync(path.join(coreRoot, "common", ".codex", "agents"), path.join(dest, ".codex", "agents"), { recursive: true });
+  fs.copyFileSync(
+    path.join(coreRoot, "common", ".codex", "Makefile"),
+    path.join(dest, ".codex", "Makefile"),
+  );
+  // Install quarkus stack conventions + context so conventions/*/*.md and persistence variants are exercised
+  fs.cpSync(
+    path.join(coreRoot, "stacks", "quarkus", "conventions"),
+    path.join(dest, ".agent-kit", "common", "conventions"),
+    { recursive: true },
+  );
+  fs.cpSync(
+    path.join(coreRoot, "stacks", "quarkus", "context"),
+    path.join(dest, ".agent-kit-local", "context"),
+    { recursive: true },
+  );
+}
+
+const fullMakeDir = path.join(tmp, "full-make");
+const fullNodeDir = path.join(tmp, "full-node");
+seedFullInstalledTree(fullMakeDir);
+seedFullInstalledTree(fullNodeDir);
+
+const rulesRes = syncAntigravityRules(fullNodeDir);
+check(rulesRes.warnings.length === 0, `syncAntigravityRules clean on quarkus tree: ${rulesRes.warnings.join("; ")}`);
+const agentsRes = syncAntigravityAgents(fullNodeDir);
+check(agentsRes.warnings.length === 0, `syncAntigravityAgents clean on kit agents: ${agentsRes.warnings.join("; ")}`);
+syncCodeReviewerAgent(fullNodeDir);
+const valOk = validateSkills(fullNodeDir);
+check(valOk.ok && valOk.checked.length === 19, `validateSkills passes on 19 core skills: ${valOk.lines.join(" | ")}`);
+
+if (hasMake) {
+  const mkFull = spawnSync(
+    "make",
+    ["-C", path.join(fullMakeDir, ".codex"), "sync-antigravity-rules", "sync-antigravity-agents", "sync-code-reviewer-agent", "validate-skills"],
+    { encoding: "utf8" },
+  );
+  check(mkFull.status === 0, `Make phase-2 targets exited ${mkFull.status}: ${mkFull.stderr}`);
+
+  const makeRuleFiles = fs.readdirSync(path.join(fullMakeDir, ".agents", "rules")).sort();
+  const nodeRuleFiles = fs.readdirSync(path.join(fullNodeDir, ".agents", "rules")).sort();
+  check(JSON.stringify(makeRuleFiles) === JSON.stringify(nodeRuleFiles), "Antigravity rule file list matches Make");
+  for (const f of makeRuleFiles) {
+    check(
+      Buffer.compare(
+        fs.readFileSync(path.join(fullMakeDir, ".agents", "rules", f)),
+        fs.readFileSync(path.join(fullNodeDir, ".agents", "rules", f)),
+      ) === 0,
+      `Antigravity rule ${f} matches Make byte-for-byte`,
+    );
+  }
+
+  const makeAgentFiles = fs.readdirSync(path.join(fullMakeDir, ".agents", "agents")).sort();
+  const nodeAgentFiles = fs.readdirSync(path.join(fullNodeDir, ".agents", "agents")).sort();
+  check(JSON.stringify(makeAgentFiles) === JSON.stringify(nodeAgentFiles), "Antigravity agent file list matches Make");
+  for (const f of makeAgentFiles) {
+    check(
+      Buffer.compare(
+        fs.readFileSync(path.join(fullMakeDir, ".agents", "agents", f)),
+        fs.readFileSync(path.join(fullNodeDir, ".agents", "agents", f)),
+      ) === 0,
+      `Antigravity agent ${f} matches Make byte-for-byte`,
+    );
+  }
+
+  check(
+    Buffer.compare(
+      fs.readFileSync(path.join(fullMakeDir, ".codex", "agents", "code-reviewer.md")),
+      fs.readFileSync(path.join(fullNodeDir, ".codex", "agents", "code-reviewer.md")),
+    ) === 0,
+    ".codex/agents/code-reviewer.md matches Make byte-for-byte",
+  );
+}
+
+// Antigravity rules edge cases: stale marked rule removed, unmarked user rule kept with warning, oversize > 24000 warns, missing doc warns
+const agEdgeDir = path.join(tmp, "ag-edge");
+seedFullInstalledTree(agEdgeDir);
+syncAntigravityRules(agEdgeDir);
+fs.writeFileSync(
+  path.join(agEdgeDir, ".agents", "rules", "agent-kit-stale.md"),
+  "<!-- GENERATED by `make -C .codex sync-agents` from TIER0_DOCS — do not edit. -->\n",
+);
+fs.writeFileSync(path.join(agEdgeDir, ".agents", "rules", "agent-kit-planning.md"), "# User-owned rule\n");
+fs.writeFileSync(path.join(agEdgeDir, ".agents", "rules", "custom-user.md"), "# Unrelated rule\n");
+fs.appendFileSync(path.join(agEdgeDir, ".agent-kit-local", "context", "architecture.md"), "x".repeat(25000));
+fs.unlinkSync(path.join(agEdgeDir, ".agent-kit-local", "context", "build-commands.md"));
+const agRuleEdge = syncAntigravityRules(agEdgeDir);
+check(!fs.existsSync(path.join(agEdgeDir, ".agents", "rules", "agent-kit-stale.md")), "stale marked Antigravity rule deleted");
+check(fs.readFileSync(path.join(agEdgeDir, ".agents", "rules", "agent-kit-planning.md"), "utf8") === "# User-owned rule\n", "unmarked user rule with kit name preserved");
+check(fs.existsSync(path.join(agEdgeDir, ".agents", "rules", "custom-user.md")), "unrelated user rule untouched");
+check(agRuleEdge.warnings.some((w) => w.includes("over the 24000")), "oversize Tier-0 doc warns");
+check(agRuleEdge.warnings.some((w) => w.includes("build-commands.md missing")), "missing Tier-0 doc warns in Antigravity rules");
+check(agRuleEdge.warnings.some((w) => w.includes("kept the project own")), "unmarked collision warns in Antigravity rules");
+
+// Antigravity agents edge cases: YAML colon quoting, unmapped tool skips & deletes stale kit file, unmarked user agent preserved, stale removed
+const agAgentEdgeDir = path.join(tmp, "ag-agent-edge");
+seedFullInstalledTree(agAgentEdgeDir);
+syncAntigravityAgents(agAgentEdgeDir);
+// Unmarked user agent taking kit name
+fs.writeFileSync(path.join(agAgentEdgeDir, ".agents", "agents", "test-runner.md"), "# User agent\n");
+// Stale marked agent whose Claude source is gone
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".agents", "agents", "removed-agent.md"),
+  "<!-- GENERATED by `make -C .codex sync-agents` from .claude/agents/removed-agent.md — do not edit. -->\n",
+);
+// Agent with colon + boolean-like values + backslash/quote escaping + CRLF frontmatter + unknown model dropped
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "colon-agent.md"),
+  "---\r\nname: true\r\ndescription: Checks A: B and # \"quoted\" \\path\r\ntools: Read, Bash, WebSearch\r\nmodel: sonnet\r\ncolor: blue\r\n---\r\nBody line 1.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "num-quoted.md"),
+  "---\nname: 123\ndescription: 'already quoted'\ntools: Read\nmodel: inherit\n---\nBody.\n",
+);
+// Skip cases: unmapped tool (also deletes previously generated file), prototype-named tool/model,
+// multiline tools, empty tools, block scalar, unknown key, unreadable line, missing name, no/unclosed frontmatter
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "backend-code-reviewer.md"),
+  "---\nname: backend-code-reviewer\ndescription: Bad tool\ntools: Read, MagicTool\nmodel: opus\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "proto-tool.md"),
+  "---\nname: proto-tool\ntools: toString\nmodel: constructor\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "proto-model.md"),
+  "---\nname: proto-model\ntools: Read\nmodel: toString\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "multiline-tools.md"),
+  "---\nname: multiline-tools\ntools:\n  - Read\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "empty-tools.md"),
+  "---\nname: empty-tools\ntools:\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "block-scalar.md"),
+  "---\nname: block-scalar\ndescription: >\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "unknown-key.md"),
+  "---\nname: unknown-key\ndisallowed-tools: Bash\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "bad-line.md"),
+  "---\nname: bad-line\nnot a key line\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "no-name.md"),
+  "---\ndescription: nameless\n---\nBody.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "no-fm.md"),
+  "Just body.\n",
+);
+fs.writeFileSync(
+  path.join(agAgentEdgeDir, ".claude", "agents", "unclosed-fm.md"),
+  "---\nname: unclosed\n",
+);
+const agAgentEdge = syncAntigravityAgents(agAgentEdgeDir);
+check(fs.readFileSync(path.join(agAgentEdgeDir, ".agents", "agents", "test-runner.md"), "utf8") === "# User agent\n", "unmarked user agent preserved");
+check(!fs.existsSync(path.join(agAgentEdgeDir, ".agents", "agents", "removed-agent.md")), "stale marked agent deleted");
+check(!fs.existsSync(path.join(agAgentEdgeDir, ".agents", "agents", "backend-code-reviewer.md")), "skipped agent removes stale generated output");
+check(!fs.existsSync(path.join(agAgentEdgeDir, ".agents", "agents", "proto-tool.md")), "prototype-named tool skipped cleanly without throwing");
+check(agAgentEdge.warnings.some((w) => w.includes("unmapped Claude tool MagicTool")), "unmapped tool warns");
+check(agAgentEdge.warnings.some((w) => w.includes("unmapped Claude tool toString")), "prototype tool name warns as unmapped");
+check(agAgentEdge.warnings.some((w) => w.includes("an empty tools value")), "empty tools warns");
+check(agAgentEdge.warnings.some((w) => w.includes("a block scalar value")), "block scalar warns");
+check(agAgentEdge.warnings.some((w) => w.includes("an unknown frontmatter key disallowed-tools")), "unknown key warns");
+check(agAgentEdge.warnings.some((w) => w.includes("an unreadable frontmatter line")), "unreadable line warns");
+check(agAgentEdge.warnings.some((w) => w.includes("no name in its frontmatter")), "missing name warns");
+check(agAgentEdge.warnings.some((w) => w.includes("no frontmatter")), "missing frontmatter warns");
+check(agAgentEdge.warnings.some((w) => w.includes("frontmatter never closed")), "unclosed frontmatter warns");
+check(agAgentEdge.warnings.some((w) => w.includes("kept the project own")), "unmarked agent collision warns");
+const colonOut = fs.readFileSync(path.join(agAgentEdgeDir, ".agents", "agents", "colon-agent.md"), "utf8");
+check(
+  colonOut.includes('name: "true"\n') &&
+    colonOut.includes('description: "Checks A: B and # \\"quoted\\" \\\\path"\n') &&
+    colonOut.includes("  - read_file\n  - run_command\n  - manage_task\n  - search_web\n") &&
+    colonOut.includes("model: flash\n") &&
+    !colonOut.includes("color:"),
+  `colon-agent conversion matches Antigravity YAML rules:\n${colonOut}`,
+);
+const numOut = fs.readFileSync(path.join(agAgentEdgeDir, ".agents", "agents", "num-quoted.md"), "utf8");
+check(
+  numOut.includes('name: "123"\n') && numOut.includes("description: 'already quoted'\n") && !numOut.includes("model:"),
+  `numeric/quoted/inherit agent conversion matches YAML rules:\n${numOut}`,
+);
+const protoModelOut = fs.readFileSync(path.join(agAgentEdgeDir, ".agents", "agents", "proto-model.md"), "utf8");
+check(!protoModelOut.includes("model:"), "prototype-named model is dropped instead of emitting function source");
+
+// Code reviewer: depth-1 exclusion of nested companion dir, plus fatal failure on empty review/ or authoring/ leaving existing file intact
+const noReviewDir = path.join(tmp, "no-review");
+seedFullInstalledTree(noReviewDir);
+fs.mkdirSync(path.join(noReviewDir, ".agent-kit", "common", "conventions", "backend", "messaging"), { recursive: true });
+fs.writeFileSync(
+  path.join(noReviewDir, ".agent-kit", "common", "conventions", "backend", "messaging", "nested.md"),
+  "# Must stay depth-2 excluded\n",
+);
+syncCodeReviewerAgent(noReviewDir);
+const prevReviewer = fs.readFileSync(path.join(noReviewDir, ".codex", "agents", "code-reviewer.md"));
+check(!prevReviewer.toString("utf8").includes("Must stay depth-2 excluded"), "syncCodeReviewerAgent excludes nested depth-2 companion docs");
+for (const f of fs.readdirSync(path.join(noReviewDir, ".agent-kit", "common", "process", "review"))) {
+  fs.unlinkSync(path.join(noReviewDir, ".agent-kit", "common", "process", "review", f));
+}
+let reviewerThrew = false;
+try { syncCodeReviewerAgent(noReviewDir); } catch { reviewerThrew = true; }
+check(reviewerThrew, "syncCodeReviewerAgent fails fatally when review/ has no *.md");
+check(
+  Buffer.compare(prevReviewer, fs.readFileSync(path.join(noReviewDir, ".codex", "agents", "code-reviewer.md"))) === 0,
+  "failed syncCodeReviewerAgent leaves existing code-reviewer.md intact",
+);
+const noAuthoringDir = path.join(tmp, "no-authoring");
+seedFullInstalledTree(noAuthoringDir);
+for (const f of fs.readdirSync(path.join(noAuthoringDir, ".agent-kit", "common", "process", "authoring"))) {
+  fs.unlinkSync(path.join(noAuthoringDir, ".agent-kit", "common", "process", "authoring", f));
+}
+let authoringThrew = false;
+try { syncCodeReviewerAgent(noAuthoringDir); } catch { authoringThrew = true; }
+check(authoringThrew, "syncCodeReviewerAgent fails fatally when authoring/ has no *.md");
+
+// validateSkills: unstamped user skills, Tier-0 exclusion, trailing period/slash, placeholder drift, both-side stamped missing mirrors
+const valDir = path.join(tmp, "val-skills");
+seedFullInstalledTree(valDir);
+fs.mkdirSync(path.join(valDir, ".claude", "skills", "my-custom"), { recursive: true });
+fs.writeFileSync(path.join(valDir, ".claude", "skills", "my-custom", "SKILL.md"), "See `.agent-kit/only-here.md`.\n");
+fs.appendFileSync(path.join(valDir, ".codex", "skills", "backend", "SKILL.md"), "\nRead `.agent-kit/common/process/planning.md`.\n");
+check(validateSkills(valDir).ok, "validateSkills ignores unstamped user skill and Tier-0 depth-1 process doc difference");
+
+// Trailing sentence period & trailing slash normalization
+fs.mkdirSync(path.join(valDir, ".claude", "skills", "addon-one"), { recursive: true });
+fs.mkdirSync(path.join(valDir, ".codex", "skills", "addon-one"), { recursive: true });
+fs.writeFileSync(path.join(valDir, ".claude", "skills", "addon-one", ".synced-from"), "skill: addon-one\n");
+fs.writeFileSync(
+  path.join(valDir, ".claude", "skills", "addon-one", "SKILL.md"),
+  "See .agent-kit/planning/TEMPLATE.md. Glob .agent-kit/common/conventions/backend/ and .agent-kit-local/modules/<module-name>/internals.md.\n",
+);
+fs.writeFileSync(
+  path.join(valDir, ".codex", "skills", "addon-one", "SKILL.md"),
+  "See .agent-kit/planning/TEMPLATE.md in context, .agent-kit/common/conventions/backend and .agent-kit-local/modules/<mod>/internals.md.\n",
+);
+check(validateSkills(valDir).ok, "validateSkills normalizes trailing sentence period, trailing slash and <placeholder>");
+
+// Placeholder filename vs literal filename must NOT collapse together
+fs.appendFileSync(path.join(valDir, ".codex", "skills", "addon-one", "SKILL.md"), "Also .agent-kit-local/modules/<mod>/<domain>.md.\n");
+const valPhFile = validateSkills(valDir);
+check(!valPhFile.ok && valPhFile.drifts.some((d) => d.skill === "addon-one" && d.onlyCodex.includes(".agent-kit-local/modules/<>/<>.md")), "validateSkills distinguishes <domain>.md from internals.md");
+
+// Drift below a <placeholder> segment is caught
+fs.writeFileSync(path.join(valDir, ".codex", "skills", "addon-one", "SKILL.md"), "See .agent-kit/planning/TEMPLATE.md and .agent-kit/common/conventions/backend and .agent-kit-local/modules/<mod>/DRIFTED.md.\n");
+const valSubPh = validateSkills(valDir);
+check(!valSubPh.ok && valSubPh.drifts.some((d) => d.skill === "addon-one" && d.onlyCodex.includes(".agent-kit-local/modules/<>/DRIFTED.md")), "validateSkills catches drift below <placeholder> segment");
+
+// Codex-stamped add-on missing its Claude mirror fails
+fs.mkdirSync(path.join(valDir, ".codex", "skills", "codex-only-addon"), { recursive: true });
+fs.writeFileSync(path.join(valDir, ".codex", "skills", "codex-only-addon", "SKILL.md"), "Read `.agent-kit/x/a.md`.\n");
+fs.writeFileSync(path.join(valDir, ".codex", "skills", "codex-only-addon", ".synced-from"), "skill: codex-only-addon\n");
+const valCodexOnly = validateSkills(valDir);
+check(!valCodexOnly.ok && valCodexOnly.missing.some((m) => m.skill === "codex-only-addon" && m.side === "claude"), "Codex-stamped add-on missing Claude mirror fails validateSkills");
 
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failures) {
