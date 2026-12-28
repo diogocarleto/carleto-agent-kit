@@ -277,7 +277,7 @@ HIST_V1=""
 _hist_kit() {  # <dir>
   local k="$1" item
   rm -rf "$k"; mkdir -p "$k"
-  for item in install.sh README.md LICENSE NOTICE .gitignore common stacks; do
+  for item in install.sh install.mjs README.md LICENSE NOTICE .gitignore common stacks; do
     [ -e "$SRC/$item" ] || return 1
     cp -R "$SRC/$item" "$k/$item" || return 1
   done
@@ -440,7 +440,7 @@ PYEOF
 stack_module_seeds() {
   local kit="$OUT/modkit" d="$OUT/modseed" e="$OUT/modseed-none" before=$fail item
   rm -rf "$kit" "$d" "$e"; mkdir -p "$kit" "$d" "$e"
-  for item in install.sh README.md LICENSE NOTICE .gitignore common stacks; do
+  for item in install.sh install.mjs README.md LICENSE NOTICE .gitignore common stacks; do
     [ -e "$SRC/$item" ] || { bad "stack modules: kit source '$item' is missing — this check needs updating"; return 0; }
     cp -R "$SRC/$item" "$kit/$item" || { bad "stack modules: could not stage a kit copy ($item)"; return 0; }
   done
@@ -545,7 +545,7 @@ external_stack_roots() {
   ra="$a/stacks"; rb="$b/stacks"; ra2="$a2/stacks"
   rm -rf "$a2" "$kit" "$pfx" "$a" "$b" "$ign" "$t1" "$t2" "$t5" "$t6" "$t6b" "$t7" "$t8"
   mkdir -p "$kit" "$pfx" "$a" "$b" "$ign" "$t1" "$t2" "$t5" "$t6" "$t6b" "$t7" "$t8"
-  for item in install.sh README.md LICENSE NOTICE .gitignore common stacks; do
+  for item in install.sh install.mjs README.md LICENSE NOTICE .gitignore common stacks; do
     [ -e "$SRC/$item" ] || { bad "external roots: kit source '$item' is missing — this check needs updating"; return 0; }
     cp -R "$SRC/$item" "$kit/$item" && cp -R "$SRC/$item" "$pfx/$item" \
       || { bad "external roots: could not stage a kit copy ($item)"; return 0; }
@@ -633,7 +633,7 @@ external_stack_roots() {
   "$pfx/install.sh" generic "$t6"  >/dev/null 2>&1 || { bad "external roots: layout-move baseline install failed"; return 0; }
   "$pfx/install.sh" generic "$t6b" >/dev/null 2>&1 || { bad "external roots: layout-move baseline install failed"; return 0; }
   mkdir -p "$pfx/core/stacks"
-  git -C "$pfx" mv install.sh README.md LICENSE NOTICE .gitignore common core/ >/dev/null 2>&1 \
+  git -C "$pfx" mv install.sh install.mjs README.md LICENSE NOTICE .gitignore common core/ >/dev/null 2>&1 \
     || { bad "external roots: could not move the fixture kit into core/"; return 0; }
   for d in "$pfx"/stacks/*/; do
     n="$(basename "$d")"
@@ -739,7 +739,7 @@ convention_variants() {
   local before=$fail item h skill f v family scope dir concern key picked other skills got want
   local vsrc psrc dst plain stage_plain anchor fam reviewers
   rm -rf "$kit" "$a" "$b" "$c"; mkdir -p "$kit" "$a" "$b" "$c"
-  for item in install.sh README.md LICENSE NOTICE .gitignore common stacks; do
+  for item in install.sh install.mjs README.md LICENSE NOTICE .gitignore common stacks; do
     [ -e "$SRC/$item" ] || { bad "variant families: kit source '$item' is missing — this check needs updating"; return 0; }
     cp -R "$SRC/$item" "$kit/$item" || { bad "variant families: could not stage a kit copy ($item)"; return 0; }
   done
@@ -1125,7 +1125,7 @@ print("\n".join(out))
 import re, os, glob
 docs = [f for f in ("README.md", "CONTRIBUTING.md") if os.path.exists(f)] + sorted(glob.glob("docs/**/*.md", recursive=True))
 corpus = ""
-for f in ("install.sh", "verify.sh"):
+for f in ("install.sh", "install.mjs", "verify.sh"):
     corpus += open(f, errors="replace").read()
 for dp, dn, fns in os.walk("common"):
     for fn in fns:
@@ -1618,10 +1618,8 @@ vscode_chat_keys() {
   grep -q 'chat.useClaudeMdFile already set' <<<"$out" && grep -q 'chat.useAgentsMdFile already set' <<<"$out" \
     || bad "vscode: a reinstall did not report both keys already set"
 
-  # (h) no python3: install still finishes (exit 0), warns "could not merge", and the hand-add advice
-  #     names both keys — same sandbox technique as claude_md_excludes's own (f) case. A project-owned
-  #     settings.json missing both keys, plus a root AGENTS.md, also proves report_foreign_instructions's
-  #     "could not be merged" wording for a lever that failed rather than one explicitly overridden.
+  # (h) no python3: the Node installer needs no python3 at all — both keys still merge cleanly and
+  #     report_foreign_instructions confirms VS Code skips AGENTS.md.
   nopy="$OUT/vscode-nopy-bin"; rm -rf "$nopy"; mkdir -p "$nopy"
   IFS=: read -r -a dirs <<<"$PATH"
   i=${#dirs[@]}
@@ -1633,20 +1631,22 @@ vscode_chat_keys() {
   d="$OUT/vscode-nopy"; rm -rf "$d"; mkdir -p "$d/.vscode"
   printf '# Team agents\n' > "$d/AGENTS.md"
   printf '{\n  "editor.tabSize": 7\n}\n' > "$d/.vscode/settings.json"
-  cp "$d/.vscode/settings.json" "$OUT/vscode-nopy.before"
   if out=$(PATH="$nopy" "$SRC/install.sh" generic "$d" 2>&1); then rc=0; else rc=$?; fi
-  [ "$rc" -eq 0 ] || bad "vscode: install without python3 failed (exit $rc) — it must warn and finish"
-  grep -q 'could not merge — no python3 on PATH' <<<"$out" \
-    || bad "vscode: no warning was printed when python3 is unavailable"
-  grep -qF '"chat.useClaudeMdFile": false' <<<"$out" && grep -qF '"chat.useAgentsMdFile": false' <<<"$out" \
-    || bad "vscode: the no-python3 hand-add advice did not name both keys"
-  cmp -s "$OUT/vscode-nopy.before" "$d/.vscode/settings.json" \
-    || bad "vscode: a no-python3 install still changed the project's settings.json"
+  [ "$rc" -eq 0 ] || bad "vscode: install without python3 failed (exit $rc)"
+  grep -q '"chat.useClaudeMdFile": false' "$d/.vscode/settings.json" \
+    && grep -q '"chat.useAgentsMdFile": false' "$d/.vscode/settings.json" \
+    || bad "vscode: install without python3 did not merge both chat keys"
+  grep -qF '  vscode: skips AGENTS.md (chat.useAgentsMdFile: false)' <<<"$out" \
+    || bad "vscode: report_foreign_instructions did not confirm AGENTS.md skip after no-python3 install"
+  # … and a JSONC file still exercises report_foreign_instructions's 'could not be merged' path.
+  printf '{\n  // comment\n  "editor.tabSize": 7\n}\n' > "$d/.vscode/settings.json"
+  if out=$(PATH="$nopy" "$SRC/install.sh" generic "$d" --force 2>&1); then rc=0; else rc=$?; fi
+  [ "$rc" -eq 0 ] || bad "vscode: JSONC install failed (exit $rc)"
   grep -qF '  ⚠ vscode: still loads AGENTS.md — chat.useAgentsMdFile could not be merged (see above)' <<<"$out" \
-    || bad "vscode: report_foreign_instructions did not report a failed vscode merge as 'could not be merged'"
+    || bad "vscode: report_foreign_instructions did not report a failed JSONC vscode merge as 'could not be merged'"
 
   [ "$fail" -eq "$before" ] || return 0
-  note "✓" "vscode keys merge into a pre-existing settings.json (fresh seed carries both · keeps project keys · respects an explicit value per key, the mirror case too · never eats comments · hand-add advice names both keys · nested key does not count · never reformats or re-modes · reinstall reports both already set, byte-identical · no python3 warns truthfully and is reported as a failed, not skipped, merge)"
+  note "✓" "vscode keys merge into a pre-existing settings.json (fresh seed carries both · keeps project keys · respects an explicit value per key, the mirror case too · never eats comments · hand-add advice names both keys · nested key does not count · never reformats or re-modes · reinstall reports both already set, byte-identical · works without python3)"
 }
 
 # ── Antigravity: the always-on rules ─────────────────────────────────────────────────────────
@@ -1945,15 +1945,13 @@ agents_skills_merge() {
   grep -q 'antigravity: could not merge' <<<"$out" && grep -qF '{"path": ".claude/skills"}' <<<"$out" \
     || bad "skills manifest: a commented manifest was skipped without advice naming the entry"
 
-  # (h) no python3: install finishes, warns truthfully, prints the entry and leaves the file alone.
+  # (h) no python3: the Node installer merges the entry cleanly without python3 on PATH.
   printf '{"entries": []}\n' > "$f"
-  cp "$f" "$OUT/sm.before"
   _no_python_bin "$OUT/sm-nopy-bin"
   if out=$(PATH="$OUT/sm-nopy-bin" "$SRC/install.sh" generic "$d" --force 2>&1); then rc=0; else rc=$?; fi
-  [ "$rc" -eq 0 ] || bad "skills manifest: install without python3 failed (exit $rc) — it must warn and finish"
-  grep -q 'antigravity: could not merge — no python3 on PATH' <<<"$out" && grep -qF '{"path": ".claude/skills"}' <<<"$out" \
-    || bad "skills manifest: no python3 did not print the entry to add by hand"
-  cmp -s "$OUT/sm.before" "$f" || bad "skills manifest: a no-python3 install changed the manifest"
+  [ "$rc" -eq 0 ] || bad "skills manifest: install without python3 failed (exit $rc)"
+  [ "$(_skills_paths "$f")" = ".claude/skills" ] \
+    || bad "skills manifest: install without python3 did not add .claude/skills"
 
   # (i) --check writes nothing, and says what it would do.
   printf '{"entries": []}\n' > "$f"
@@ -1967,12 +1965,16 @@ agents_skills_merge() {
   "$SRC/install.sh" generic "$d" --force --reset-defaults >/dev/null 2>&1 || { bad "skills manifest: reset failed"; return 0; }
   cmp -s "$seed" "$f" || bad "skills manifest: --reset-defaults did not replace the manifest with the seed"
 
-  # (k) the helper's other two operations, the ones the hooks file and the exclude list use later. The
-  #     function is read out of install.sh, which cannot be sourced: it runs on load.
-  eval "$(sed -n '/^json_merge_py() {/,/^}/p' "$SRC/install.sh")"
+  # (k) the Node JSON helper's regen-key and add-item operations (tested directly via json-merge.mjs).
   rm -rf "$mk"; mkdir -p "$mk"; h="$mk/h.json"
+  local jm="$SRC/common/.agent-kit/sync/json-merge.mjs"
   printf '{\n  "mine": {"a": 1},\n  "grp": {\n    "enabled": false,\n    "old": 1\n  }\n}\n' > "$h"
-  out=$(json_merge_py "$h" merge regen-key grp '{"hooks": ["new"]}') || rc=$?
+  node --input-type=module -e '
+import { pathToFileURL } from "node:url";
+const { mergeJsonFile } = await import(pathToFileURL(process.argv[1]).href);
+const r = mergeJsonFile(process.argv[2], { mode: "merge", op: "regen-key", args: ["grp", { hooks: ["new"] }] });
+if (r.code !== 0) process.exit(1);
+' "$jm" "$h" || bad "json helper: regen-key failed"
   python3 -c '
 import json, sys
 c = json.load(open(sys.argv[1]))
@@ -1980,20 +1982,32 @@ ok = c["mine"] == {"a": 1} and c["grp"] == {"hooks": ["new"], "enabled": False}
 sys.exit(0 if ok else 1)' "$h" || bad "json helper: regen-key did not regenerate the group, keep enabled and spare other keys"
   grep -q '^  "mine": {"a": 1},$' "$h" || bad "json helper: regen-key reformatted a member it does not own"
   cp "$h" "$mk/h.before"
-  if out=$(json_merge_py "$h" merge regen-key grp '{"hooks": ["new"]}'); then rc=0; else rc=$?; fi
-  [ "$rc" -eq 3 ] && cmp -s "$mk/h.before" "$h" || bad "json helper: regen-key over its own output was not a no-op (exit $rc)"
+  node --input-type=module -e '
+import { pathToFileURL } from "node:url";
+const { mergeJsonFile } = await import(pathToFileURL(process.argv[1]).href);
+const r = mergeJsonFile(process.argv[2], { mode: "merge", op: "regen-key", args: ["grp", { hooks: ["new"] }] });
+if (r.code !== 3) process.exit(1);
+' "$jm" "$h" && cmp -s "$mk/h.before" "$h" || bad "json helper: regen-key over its own output was not a no-op"
   printf '{}\n' > "$h"
-  json_merge_py "$h" merge regen-key grp '{"hooks": []}' >/dev/null || true
+  node --input-type=module -e '
+import { pathToFileURL } from "node:url";
+const { mergeJsonFile } = await import(pathToFileURL(process.argv[1]).href);
+mergeJsonFile(process.argv[2], { mode: "merge", op: "regen-key", args: ["grp", { hooks: [] }] });
+' "$jm" "$h" || true
   python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["grp"] == {"hooks": []} else 1)' "$h" \
     || bad "json helper: regen-key did not add a missing group"
   printf '{"exclude": ["a"]}\n' > "$h"
-  json_merge_py "$h" merge add-item exclude '"b"' >/dev/null || true
-  json_merge_py "$h" merge add-item exclude '"a"' >/dev/null || true
+  node --input-type=module -e '
+import { pathToFileURL } from "node:url";
+const { mergeJsonFile } = await import(pathToFileURL(process.argv[1]).href);
+mergeJsonFile(process.argv[2], { mode: "merge", op: "add-item", args: ["exclude", "\"b\""] });
+mergeJsonFile(process.argv[2], { mode: "merge", op: "add-item", args: ["exclude", "\"a\""] });
+' "$jm" "$h" || true
   python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["exclude"] == ["a","b"] else 1)' "$h" \
     || bad "json helper: add-item did not append once and skip an equal item"
 
   [ "$fail" -eq "$before" ] || return 0
-  note "✓" "skills manifest (seeded · follows the kit while untouched · an edited one gains the entry and keeps its own · a present entry stays byte-identical · never reformats or re-modes · JSONC and no python3 warn and print the entry · --check writes nothing · --reset-defaults replaces) and the JSON helper's regen-key and add-item"
+  note "✓" "skills manifest (seeded · follows the kit while untouched · an edited one gains the entry and keeps its own · a present entry stays byte-identical · never reformats or re-modes · JSONC warns and prints the entry · works without python3 · --check writes nothing · --reset-defaults replaces) and the JSON helper's regen-key and add-item"
 }
 
 # ── Antigravity's grants mirror Claude's ───────────────────────────────────────────────────────
@@ -2399,8 +2413,8 @@ open(sys.argv[1], "w").write(json.dumps(cfg, indent=2) + "\n")
   cmp -s "$base/badkey.before" "$d/.claude/settings.json" \
     || bad "claude excludes: a malformed claudeMdExcludes was rewritten"
 
-  # (f) no python3: install still finishes, warns, and leaves the seed as shipped. /usr/bin also holds
-  #     git, make and the shell, so the PATH links every command on this machine except python*.
+  # (f) no python3: the Node installer needs no python3 — claudeMdExcludes merges cleanly and a
+  #     reinstall reports it already present.
   nopy="$base/nopy-bin"; mkdir -p "$nopy"
   IFS=: read -r -a dirs <<<"$PATH"
   i=${#dirs[@]}
@@ -2411,20 +2425,14 @@ open(sys.argv[1], "w").write(json.dumps(cfg, indent=2) + "\n")
   rm -f "$nopy"/python*
   d="$base/nopy"; mkdir -p "$d"
   if out=$(PATH="$nopy" "$SRC/install.sh" generic "$d" 2>&1); then rc=0; else rc=$?; fi
-  [ "$rc" -eq 0 ] || bad "claude excludes: install without python3 failed (exit $rc) — it must warn and finish"
-  grep -q 'claudeMdExcludes not written — no python3 on PATH' <<<"$out" \
-    || bad "claude excludes: no warning was printed when python3 is unavailable"
-  cmp -s "$SRC/common/.claude/settings.json" "$d/.claude/settings.json" \
-    || bad "claude excludes: .claude/settings.json is not the plain seed after an install without python3"
-  # … and over an already-merged file it says the key could not be checked — not that the globs are missing.
-  "$SRC/install.sh" generic "$d" --force >/dev/null 2>&1 || { bad "claude excludes: install (f) with python3 failed"; return 0; }
+  [ "$rc" -eq 0 ] || bad "claude excludes: install without python3 failed (exit $rc)"
+  ex=$(_claude_excludes "$d/.claude/settings.json" || true)
+  [ "$ex" = "$(printf '%s\n' '**/nopy/CLAUDE.md' '**/nopy/AGENTS.md' '**/nopy/.claude/rules/**')" ] \
+    || bad "claude excludes: install without python3 did not merge claudeMdExcludes — got: $(tr '\n' ' ' <<<"$ex")"
   if out=$(PATH="$nopy" "$SRC/install.sh" generic "$d" --force 2>&1); then rc=0; else rc=$?; fi
-  [ "$rc" -eq 0 ] || bad "claude excludes: a reinstall without python3 failed (exit $rc)"
-  grep -q 'claudeMdExcludes could not be checked or updated — no python3 on PATH' <<<"$out" \
-    || bad "claude excludes: without python3, an already-merged settings.json was not reported as unchecked"
-  if grep -q 'Claude still loads' <<<"$out"; then
-    bad "claude excludes: without python3, an already-merged settings.json was reported as missing its globs"
-  fi
+  [ "$rc" -eq 0 ] || bad "claude excludes: reinstall without python3 failed (exit $rc)"
+  grep -q 'claudeMdExcludes already in .claude/settings.json — left as is' <<<"$out" \
+    || bad "claude excludes: reinstall without python3 did not report claudeMdExcludes already in place"
 
   # (g) no key, and a warning saying why, for a folder name Claude cannot match literally — a glob
   #     metacharacter, which no escape fixes since Claude rewrites \ to / before matching — and for one named
@@ -2455,7 +2463,7 @@ open(sys.argv[1], "w").write(json.dumps(cfg, indent=2) + "\n")
   [ -z "$(ls -A "$d")" ] || bad "claude excludes: --check wrote into a fresh target"
 
   [ "$fail" -eq "$before" ] || return 0
-  note "✓" "claude excludes (exactly three anchored globs, none matching the real .claude/CLAUDE.md · team files untouched · no-op reinstall up to date and byte-identical · project permission and excludes survive, a seed refresh included · --reset-defaults = seed + globs · appended in the array's own layout · sets for other folder names replaced in place and reported · physical folder name · own layout, BOM, CRLF and mode kept · non-strict JSON or a malformed key warned, never rewritten · no python3 warns truthfully · metacharacter and .claude folders skipped · --check previews and writes nothing)"
+  note "✓" "claude excludes (exactly three anchored globs, none matching the real .claude/CLAUDE.md · team files untouched · no-op reinstall up to date and byte-identical · project permission and excludes survive, a seed refresh included · --reset-defaults = seed + globs · appended in the array's own layout · sets for other folder names replaced in place and reported · physical folder name · own layout, BOM, CRLF and mode kept · non-strict JSON or a malformed key warned, never rewritten · works without python3 · metacharacter and .claude folders skipped · --check previews and writes nothing)"
 }
 
 # ── per-tool report of the foreign instruction files install leaves untouched on disk ────────
@@ -2848,7 +2856,7 @@ lint_never_wipes_target() {
   # `cp -R "$SRC" "$kit"` copies the scratch tree (≈12 MB, including the destination) into itself and
   # then deletes it again. It works, but `2>/dev/null || true` hides a partial copy, which would surface
   # as a baffling "drift ABORTED the install" rather than "could not stage a kit copy".
-  for item in install.sh verify.sh README.md LICENSE NOTICE .gitignore common stacks; do
+  for item in install.sh install.mjs verify.sh README.md LICENSE NOTICE .gitignore common stacks; do
     [ -e "$SRC/$item" ] || { bad "lint-vs-wipe: kit source '$item' is missing — this check needs updating"; return 0; }
     cp -R "$SRC/$item" "$kit/$item" || { bad "lint-vs-wipe: could not stage a kit copy ($item)"; return 0; }
   done
