@@ -36,5 +36,5 @@ One topic per file. Useful first four:
 | `components.md` | component boundaries, state ownership, styling rules |
 
 `/frontend` and the reviewers **glob** this directory, so adding or renaming a file needs no edit to any
-skill, agent or Makefile. Once your own stack exists, install it instead of `generic` — this file then
+skill, agent or sync generator. Once your own stack exists, install it instead of `generic` — this file then
 stops being installed.

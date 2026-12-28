@@ -15,6 +15,7 @@
       "command(node .agent-kit/ui/detect.mjs)",
       "command(node .agent-kit/planning/plan-lint.mjs)",
       "command(node .agent-kit/sessions/sessions.mjs)",
+      "command(node .agent-kit/sync/sync.mjs)",
       "command(git add)",
       "command(git commit)",
       "command(git tag)",

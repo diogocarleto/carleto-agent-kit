@@ -9,8 +9,10 @@ plans or review criteria. You choose the model in your tool.
 
 ## Before you install
 
-Use **Git, Bash, Make and Python 3** for a complete install. Install **Node.js** for the planning
-and verification steps below. On Windows, run the kit under **WSL**.
+Use **Node.js ≥ 22** and **Git ≥ 2.20** — no Make or Python is required to install or sync. On macOS
+and Linux, run `./install.sh` (a thin POSIX wrapper) or `node install.mjs` directly. On Windows, run
+`node install.mjs` directly (no `.cmd` wrapper; native Windows and Linux hosts have not been verified
+on real machines yet).
 
 - **Save existing work.** Even a first install rebuilds the project's `.agent-kit/`, `.user-kit/` and
   both the Claude and Codex skill and agent directories. Generated files such as
@@ -46,7 +48,7 @@ git status --short
 
 1. Read the install report for skipped steps and trust requirements. Edit
    `.agent-kit-local/context/architecture.md` and `.agent-kit-local/context/build-commands.md`
-   with the service layout and the test command you actually use. Run `make -C .codex sync-agents`
+   with the service layout and the test command you actually use. Run `node .agent-kit/sync/sync.mjs`
    from the service root to refresh generated instructions.
 2. Open a new session in the **service**. Use the first two entries in your row below, one at a
    time, in the tool’s chat input. The first creates `.agent-kit-local/structure.yml`. Append the
@@ -220,6 +222,9 @@ for missing tools or stale instructions.
 ./install.sh spring-boot ../my-service --check  # preview an existing project
 ./install.sh spring-boot ../my-service          # install or update from this clone
 ./install.sh spring-boot ~/work/my-service      # an absolute target also works
+
+# Direct Node (macOS, Linux and Windows — no Bash, Make or Python required):
+node install.mjs spring-boot ../my-service
 ```
 
 To update, check out the kit version you want and repeat the install command.
@@ -253,10 +258,10 @@ Review the [upgrade checklist](docs/installation.md#upgrade-notes) before switch
 
 ```
 your-project/
-  .agent-kit/          kit-owned: process docs, conventions, UI toolkit, templates, LICENSE, NOTICE
+  .agent-kit/          kit-owned: process docs, conventions, sync/, UI toolkit, templates, LICENSE, NOTICE
   .agent-kit-local/    yours: context/ (seeded), structure.yml, planning/, module memory, sessions/
   .claude/             skills/ agents/ (kit-owned) · CLAUDE.md settings.json (seeds)
-  .codex/              skills/ agents/ Makefile (kit-owned) · rules/ config.toml (seeds) · AGENTS.md (generated)
+  .codex/              skills/ agents/ (kit-owned) · rules/ config.toml (seeds) · AGENTS.md (generated)
   .cursor/             permissions.json (seed) · rules/agent-kit.mdc (generated)
   .vscode/             settings.json (seed)
   .github/             copilot-instructions.md (generated)
@@ -270,7 +275,7 @@ your-project/
 |---|---|---|
 | **Shared** | Process docs, skills and stack conventions | Change them in the kit or your stack. Installs overwrite project copies. |
 | **Seed** | Settings, permissions and project context | Edit in your project. Reinstalls refresh untouched seeds and merge selected settings. |
-| **Generated** | Codex instructions, Cursor rules, Copilot instructions and Antigravity agents | Edit the source and run `make -C .codex sync-agents` in your project. |
+| **Generated** | Codex instructions, Cursor rules, Copilot instructions and Antigravity agents | Edit the source and run `node .agent-kit/sync/sync.mjs` in your project. |
 
 ### Seeds refresh only while untouched
 

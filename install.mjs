@@ -44,9 +44,9 @@ export const INSTALL_USAGE = [
 export const INSTALL_SENTINELS = [
   ".agent-kit/common/process/shell-hygiene.md",
   ".agent-kit/common/conventions",
+  ".agent-kit/sync/sync.mjs",
   ".claude/skills/backend/SKILL.md",
   ".codex/skills/backend/SKILL.md",
-  ".codex/Makefile",
 ];
 
 function asciiCompare(a, b) {
@@ -475,6 +475,8 @@ const OWNED_TREES = [
   ".claude/agents",
   ".codex/skills",
   ".codex/agents",
+  ".codex/Makefile",
+  ".codex/sync-codex-config.py",
 ];
 const CLAUDE_BAD_FOLDER_CHARS = /[*?[\]{}!()|"]/;
 const CODEX_BODY_BUDGET = 32768;
@@ -1109,15 +1111,7 @@ export function applyInstall(
     overlayDir(path.join(commonDir, ".claude", "agents"), path.join(req.target, ".claude", "agents"), { check: req.check, note });
     overlayDir(path.join(commonDir, ".codex", "skills"), path.join(req.target, ".codex", "skills"), { check: req.check, note });
     overlayDir(path.join(commonDir, ".codex", "agents"), path.join(req.target, ".codex", "agents"), { check: req.check, note });
-    for (const extraCodex of ["Makefile", "sync-codex-config.py"]) {
-      const s = path.join(commonDir, ".codex", extraCodex);
-      const d = path.join(req.target, ".codex", extraCodex);
-      if (isRegularFile(s)) {
-        if (req.check) note(`[check] cp "${s}" "${d}"`);
-        else copyFilePreservingMode(s, d);
-      }
-    }
-    note("overlaid common/ (.agent-kit, .claude/{skills,agents}, .codex/{skills,agents,Makefile,sync-codex-config.py})");
+    note("overlaid common/ (.agent-kit, .claude/{skills,agents}, .codex/{skills,agents})");
 
     for (const lic of ["LICENSE", "NOTICE"]) {
       const s = path.join(srcDir, lic);

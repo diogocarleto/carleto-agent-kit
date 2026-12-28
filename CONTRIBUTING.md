@@ -17,8 +17,8 @@ project, read the [README](README.md) instead.
 
 ## Getting started
 
-**You need** `bash`, `make`, `python3` and `git`, as for an install, plus `node`: the gate runs the
-plan-lint and session-port tests with it and skips them without it, so install it to see the whole gate.
+**You need** `node` (≥ 22) and `git` (≥ 2.20) for installs and project-local sync, plus `bash` and
+`python3` (3.11+ with `tomllib`) to run the maintainer gate (`./verify.sh` and `audit-identifiers.py`).
 
 **The gate is plain `./verify.sh`.** Run it before every commit. It installs each stack into a gitignored
 sandbox, `.scratch-target/`, and asserts the result; `./verify.sh <stack>` runs one stack. Details:
@@ -75,15 +75,14 @@ reads `CLAUDE.md`, which uses `@import` — so it's a tiny static seed that just
 Codex has **no `@import`** — and never auto-loads `.codex/AGENTS.md` itself; in a trusted project it receives
 the same body as `developer_instructions` in `.codex/config.toml` — so the file must still physically *contain* the
 concatenated Tier-0 content (including the project-local `context/` docs, which differ per consumer). It
-therefore can't be a static shipped file — it's generated in each consumer by the Makefile's
-`sync-main-context` target (the header +
-skill-pointer list live inline in that target's `printf`, then it `cat`s the Tier-0 docs). `code-reviewer.md`
-is generated the same way (it inlines the convention docs because the reviewer can't lazy-load mid-review).
+therefore can't be a static shipped file — it's generated in each consumer by `common/.agent-kit/sync/generate.mjs`'s
+`syncMainContext` (the header + skill-pointer list live in `MAIN_CONTEXT_HEADER`, then it concatenates the Tier-0 docs). `code-reviewer.md`
+is generated the same way (`syncCodeReviewerAgent` inlines the convention docs because the reviewer can't lazy-load mid-review).
 
 **Cursor is a third harness, generated like Codex.** Cursor reads `.cursor/rules/*.mdc` natively, but
 we can't rely on it eager-expanding `@file` references under `alwaysApply` (undocumented) — so its
-always-on rule (`.cursor/rules/agent-kit.mdc`) **inlines** the same Tier-0 body as `AGENTS.md` (the
-`sync-cursor-rule` target just prepends `.mdc` frontmatter and `cat`s `AGENTS.md`). Cursor needs no
+always-on rule (`.cursor/rules/agent-kit.mdc`) **inlines** the same Tier-0 body as `AGENTS.md` (`syncCursorRule`
+just prepends `.mdc` frontmatter and appends `AGENTS.md`). Cursor needs no
 skill files of its own: it **auto-discovers** the kit's skills from `.claude/skills/` + `.codex/skills/`,
 so only Tier-0 is synced for it. ⚠ Cursor reads *both* skill dirs, so a skill may surface twice
 (cosmetic — both resolve to the same conventions via glob).
@@ -92,8 +91,8 @@ so only Tier-0 is synced for it. ⚠ Cursor reads *both* skill dirs, so a skill 
 directories — it **auto-discovers** skills from `.claude/skills/` and subagents from `.claude/agents/`
 (Claude sub-agent format, mapping Claude tool names), so those need no VS Code-specific files. It also
 loads `.claude/CLAUDE.md` as always-on instructions, but — like Codex and Cursor — it does **not** expand
-Claude's `@import` chain, so the Tier-0 standing context would go missing. The fix mirrors Cursor: the
-`sync-copilot-instructions` target **inlines** the six Tier-0 docs into `.github/copilot-instructions.md`
+Claude's `@import` chain, so the Tier-0 standing context would go missing. The fix mirrors Cursor:
+`syncCopilotInstructions` in `common/.agent-kit/sync/generate.mjs` **inlines** the six Tier-0 docs into `.github/copilot-instructions.md`
 (no skill-pointer list — VS Code discovers skills itself — and no frontmatter). The seeded
 `.vscode/settings.json` sets `chat.useClaudeMdFile:false` and `chat.useAgentsMdFile:false` so that
 generated file is the single always-on source, instead of also double-loading the unexpanded
@@ -101,19 +100,19 @@ generated file is the single always-on source, instead of also double-loading th
 
 **Antigravity is a fifth harness, and its rules include the docs instead of copying them.** Antigravity
 natively reads `.agents/rules/*.md`, and a rule may include another file with its `@[…]` syntax, which
-Antigravity inlines before the size check. So `sync-antigravity-rules` writes one marked file per `TIER0_DOCS` entry
+Antigravity inlines before the size check. So `syncAntigravityRules` writes one marked file per `TIER0_DOCS` entry
 (`.agents/rules/agent-kit-<doc>.md`) holding only that include: the docs stay the single copy, and a rule
-file stays correct even when `make` cannot run again. One file per doc, not one with every include, because
+file stays current even before sync runs again. One file per doc, not one with every include, because
 Antigravity cuts a rule past 24,000 bytes; the generator warns, and never fails, on a doc over that. Skills
 need no file of theirs: the seeded `.agents/skills.json` points Antigravity at `.claude/skills/`, so nothing
 is copied into `.agents/skills/`, which Codex also reads and would load a second time. It reads no
 `CLAUDE.md`, and nothing turns off a project's own `AGENTS.md` or `GEMINI.md` (the install report says so).
-Its reviewers are converted, not copied: `sync-antigravity-agents` writes each `.claude/agents/*.md` to
+Its reviewers are converted, not copied: `syncAntigravityAgents` writes each `.claude/agents/*.md` to
 `.agents/agents/` under an Antigravity header (tools renamed through a fixed table, `model` through the tier
-column, `subagent: true`, no `color`), then the marker, then the source body byte for byte. It is `sh` and
-`awk` only. An agent naming a tool the table lacks is skipped with a warning, since an unknown name can hang a
-subagent, and `verify.sh` fails a skipped kit agent. Like the rules, only marked files are rewritten or deleted.
-Without `make` the agents stay as last generated, so they may go stale; Codex's `code-reviewer.md` is deleted.
+column, `subagent: true`, no `color`), then the marker, then the source body byte for byte, using only Node's
+standard library. An agent naming a tool the table lacks is skipped with a warning, since an unknown name can hang a
+subagent, and `verify.sh` fails a skipped kit agent. Like the rules, only marked files are rewritten or deleted
+(both current Node markers and legacy Make markers are recognized).
 
 The consumer-facing half of this, moved to the [README](README.md) where a newcomer needs it, holds the
 generated files and the `.github/copilot-instructions.md` backup
@@ -169,8 +168,8 @@ Why each seed file is a seed (default-customizable) rather than fully shared/ove
   `claudeMdExcludes` is. `skills.json` gains the one `.claude/skills` entry unless an entry already has that
   path, and your own entries stay. `hooks.json` holds the `agent-kit-permissions` group, which is
   **generated**: rewritten on every install, even into an edited file, keeping only the project's `enabled`
-  value, while every other group is the project's. Both go through the one JSON-merge helper in `install.sh`
-  that also merges the VS Code keys, so a file with comments is warned about and never rewritten.
+  value, while every other group is the project's. Both go through `common/.agent-kit/sync/json-merge.mjs`
+  (which also merges the VS Code keys), so a file with comments is warned about and never rewritten.
   `--reset-defaults` replaces them, then re-adds the merged part.
 - **`claudeMdExcludes`** (also in `.claude/settings.json`) — Claude's own exclude lever, a **generated**
   key beside the permissions above. Full mechanics and the per-tool picture:
@@ -179,7 +178,7 @@ Why each seed file is a seed (default-customizable) rather than fully shared/ove
   excludes on the very run meant to restore defaults.
 - **`.codex/config.toml`** — Codex's trust-gated project settings; `project_doc_max_bytes = 0` is the
   seed, same lifecycle as the permission files above. `developer_instructions` is a **generated** value
-  layered on top: `make -C .codex sync-agents` writes it between `# >>> agent-kit generated` /
+  layered on top: `node .agent-kit/sync/sync.mjs` writes it between `# >>> agent-kit generated` /
   `# <<< agent-kit generated` markers, holding the same Tier-0 body as `.codex/AGENTS.md` — regenerated
   every install, even into a project-edited file. A `developer_instructions` the project set itself,
   outside those markers, is left alone and reported (a second key would be invalid TOML). In a project
@@ -210,11 +209,9 @@ copy can never touch project-OWNED content. What is kept, and what `--reset-defa
 
 - ⚠ `modules/` is the one project-owned directory a stack can also write into, by declared name only
   (see *Why each seed is a seed* above); the name list is what keeps the two apart, so never widen seeding to a sweep.
-- `.codex/AGENTS.md` is not in the wiped set, so a stale copy survives an install that cannot regenerate
-  it. ⚠ **`.codex/agents/code-reviewer.md` does not**: it sits under `.codex/agents/`, which `install.sh`'s step 1 wipes,
-  and it is rebuilt only `if command -v make` — without `make` it is **deleted, not stale**, which defeats
-  the "commit them so a teammate without `make` still gets the standing context" rationale for that one
-  file.
+- `.codex/AGENTS.md` and `.codex/agents/code-reviewer.md` are both regenerated unconditionally by
+  `common/.agent-kit/sync/sync.mjs` during every install (failing fast if generation errors, never silently
+  skipping for a missing external build tool).
 
 ## What belongs in a stack convention doc — and what does not
 
@@ -407,8 +404,8 @@ The steps, with the rules behind them:
    thing the two kinds differ by, and the Claude reviewers that must carry the rule. The code reviewers
    read no skill, so a family needs them wired too: the selection rule in the reviewers for its layer
    (persistence: backend + fullstack; frontend: frontend + fullstack) and in
-   `code-reviewer-agent-header.md`, and — for a `common`-scope family — its directory in the Makefile's
-   `CODE_REVIEWER_DOCS`.
+   `code-reviewer-agent-header.md`, and — for a `common`-scope family — its directory in
+   `common/.agent-kit/sync/generate.mjs`'s `syncCodeReviewerAgent`.
 2. Add `stacks/<name>/context/{architecture.md,build-commands.md}` (the project-local seeds for that stack).
    Start from `stacks/generic/context/`.
 3. *Optional:* add `stacks/<name>/modules/<module>/module.md` (+ `internals.md` / `<domain>.md` / `ui.md`)
@@ -433,7 +430,7 @@ The steps, with the rules behind them:
    `<dir>/verify.d/*.sh` for checks of your own. An overlay with neither fails. Details:
    [docs/private-overlay.md](docs/private-overlay.md).
 
-No skill/agent/Makefile edits — they glob the layer dirs. `CLAUDE.md` is kit-standard
+No skill, agent or sync-generator edits — they glob the layer dirs. `CLAUDE.md` is kit-standard
 (`common/.claude/CLAUDE.md`, seeded once) and is **not** added per stack.
 
 ## Generalization seam (known)
@@ -444,7 +441,7 @@ shared file shows up there as a wrong instruction, which is why `verify.sh` grep
 build-tool instructions (JVM-shaped patterns only — see the caveat in *The loop that makes "overwrite"
 the right behaviour*).
 The shared layer is
-kept **stack-neutral**: the `CLAUDE.md` seed, the skill/agent descriptions, the Codex Makefile's
+kept **stack-neutral**: the `CLAUDE.md` seed, the skill/agent descriptions, `generate.mjs`'s
 skill-pointer list, and the `code-review.md` checklist all describe layers generically — per-stack
 specifics live only in `stacks/<s>/conventions/` and the seeded `context/` docs. Keep that line when
 adding a stack: describe generically, let the convention docs carry the framework detail.
@@ -545,17 +542,17 @@ of truth for everything below.
 ### A consumer's agent layer comes from the kit — nothing there is authored locally
 
 Every file install puts under `.claude/`, `.codex/`, `.cursor/`, `.vscode/`, `.github/`, `.agents/` and `.agent-kit/`
-is copied from `common/` or `stacks/<s>/`, or generated in-target by `common/.codex/Makefile` — which
+is copied from `common/` or `stacks/<s>/`, or generated in-target by `common/.agent-kit/sync/` — which
 install also copies from `common/`. An add-on installer can add its own lane on top. The
 Shared/Seed/Generated natures describe how install treats each on a *re-run*, not where it came from.
 
 | Consumer path | Delivered by | Nature |
 |---|---|---|
-| `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,Makefile,sync-codex-config.py}` | `overlay` / `cp` from `common/` | Shared — wiped and rebuilt |
+| `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills}` | `overlay` from `common/` | Shared — wiped and rebuilt |
 | `.codex/agents/test-runner.md` | `overlay` from `common/.codex/agents/` | Shared |
-| `.claude/CLAUDE.md` · `.claude/settings.json` · `.codex/rules/default.rules` · `.codex/config.toml` · `.cursor/permissions.json` · `.vscode/settings.json` · `.agents/{skills.json,hooks.json,agent-kit-permissions.json}` | `seed_once` from `common/`; the merged `skills.json` entry and `hooks.json` group are added after | Seed — kept once edited |
+| `.claude/CLAUDE.md` · `.claude/settings.json` · `.codex/rules/default.rules` · `.codex/config.toml` · `.cursor/permissions.json` · `.vscode/settings.json` · `.agents/{skills.json,hooks.json,agent-kit-permissions.json}` | `seed` from `common/`; the merged `skills.json` entry and `hooks.json` group are added after | Seed — kept once edited |
 | `.agent-kit/common/conventions/` · `.agent-kit-local/context/` · `.agent-kit-local/modules/<declared>/` | from `stacks/<s>/` | Shared · Seed · Seed |
-| `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` · `.agents/agents/*.md` | generated by `common/.codex/Makefile` | Generated — never hand-edited |
+| `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` · `.agents/agents/*.md` | generated by `common/.agent-kit/sync/` | Generated — never hand-edited |
 
 ⚠ **`.codex/agents/` holds two natures** — `test-runner.md` is shipped from
 `common/`, `code-reviewer.md` is generated beside it. Install wipes the whole directory and then refills
@@ -578,7 +575,7 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
 - ⚠ **Never hand-edit generated files** (`.codex/AGENTS.md`, `.cursor/rules/agent-kit.mdc`,
   `.github/copilot-instructions.md`, `.agents/rules/agent-kit-*.md`, `.agents/agents/*.md`, `.codex/agents/code-reviewer.md` **in a consumer**). They are built
   in each consumer, which chooses whether to track them. To change them, edit the
-  `common/.codex/Makefile` `printf`/glob, or the topic docs it concatenates. ⚠ Not to be confused with
+  `common/.agent-kit/sync/generate.mjs` (or `toml.mjs`), or the topic docs it concatenates. ⚠ Not to be confused with
   *this* repo's own `.codex/AGENTS.md`, which is hand-written and tracked.
 - **Five harnesses, three ways to load Tier-0.** Claude (`CLAUDE.md`, `@import` seed) loads Tier-0 by reference, and
   Antigravity (`.agents/rules/agent-kit-*.md`, generated) by include: each rule file is one include line
@@ -604,15 +601,15 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
   answer for all five and it stays prose — or the rule is the thing to reconsider. (Rejected on
   exactly this: a Claude `PreToolUse` hook for `shell-hygiene.md`'s leading-token rule, whose real
   finding was that the rule is violated in ~45% of this repo's own recorded Bash calls.)
-- **Glob, not enumerate.** Skills/agents/Makefile name a *directory* and read-all. Adding or renaming
+- **Glob, not enumerate.** Skills, agents and sync generators name a *directory* and read-all. Adding or renaming
   a doc under `conventions/<layer>/` or `process/<companion>/` must need **zero** edits to any skill,
-  agent, or Makefile.
+  agent, or sync generator.
 - **`process/` has the same shape as `conventions/`** — depth-1 is the always-loaded set, nested dirs
   are companions globbed by the one audience that needs them:
 
   | Path | Who loads it | How |
   |---|---|---|
-  | `process/*.md` — planning · agent-dispatch · shell-hygiene · terminology | every session, all five harnesses | Tier-0 — `TIER0_DOCS` in the Makefile + `CLAUDE.md`'s `@import`s |
+  | `process/*.md` — planning · agent-dispatch · shell-hygiene · terminology | every session, all five harnesses | Tier-0 — `TIER0_DOCS` in `common/.agent-kit/sync/generate.mjs` + `CLAUDE.md`'s `@import`s |
   | `process/authoring/` | every skill that writes docs, plans or memory — **and the reviewers** | globbed |
   | `process/review/` | the code reviewers and `test-runner` | globbed |
   | `process/planning/` | `/feature-plan` and `/feature-execute` | globbed |
@@ -712,9 +709,9 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
   `common/.agent-kit/README.md`, which is what reaches a consumer. Change both, or drop the summary: a
   second copy drifted in both directions before. `process/` (shared) and `context/` (project-local) are the
   two halves of Tier 0, which is why the project-local docs live in a folder named `context/`.
-- **Install generates, it does not lint.** It runs the Makefile's `sync-generate`, **not** `sync-agents`;
+- **Install generates, it does not lint.** It runs `sync.mjs`'s `runSyncGenerate`, **not** `runSyncAgents`;
   `validate-skills` is run separately and only warns. Generation must succeed, but a prose-only mismatch
-  must not abort an install after `install.sh`'s step 1 has wiped the target and leave it never rebuilt.
+  must not abort an install after `install.mjs`'s step 1 has wiped the target and leave it never rebuilt.
 - **Every rename, and every new key a project must declare, gets a README *Upgrade notes* entry.**
   `structure.yml` is project-owned and install never writes it, so a reinstall alone does not carry the change.
 - **Closed peer-layer taxonomy.** Top-level convention folders are exactly `backend` · `frontend` ·
@@ -723,13 +720,13 @@ one hand-written, tracked file (`.claude/CLAUDE.md`, `.codex/AGENTS.md`) and not
   files in both `.claude/skills/<name>/` and `.codex/skills/<name>/`. Anything diverging means a Codex
   session loads different conventions than a Claude one for the same task. Two gates, because the two
   lanes live in different trees:
-  - **Kit skills** → `validate-skills`, inside `make -C .codex sync-agents`, so a consumer catches drift
+  - **Kit skills** → `validate-skills`, inside `node .agent-kit/sync/sync.mjs`, so a consumer catches drift
     in its own installed set. ⚠ **Skills are enumerated, not globbed:** adding a kit skill needs an edit to
-    `SKILL_NAMES_VALIDATE` and to the `sync-main-context` pointer list (both asserted by `verify.sh`),
+    `SKILL_NAMES_VALIDATE` and to `MAIN_CONTEXT_HEADER` in `common/.agent-kit/sync/generate.mjs` (both asserted by `verify.sh`),
     plus a line in the seeded `common/.claude/CLAUDE.md` (ungated). These are deliberate exceptions to
     *Glob, not enumerate* in the shipped layer (`TIER0_DOCS` is another; `verify.sh` is meta-dev, so its
     own lists are outside that rule). The validate list is load-bearing: a wildcard would validate a
-    project's own skills too and break `make sync-agents` over a difference the kit has no say in.
+    project's own skills too and break `node .agent-kit/sync/sync.mjs` over a difference the kit has no say in.
     Add-on skills are validated anyway, through the `.synced-from` stamp their installer writes into each
     skill dir. Anything else a project adds there is wiped on reinstall.
   - **Personal skills** → not in the core, which ships none. An overlay that ships them

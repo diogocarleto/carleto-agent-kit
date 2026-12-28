@@ -12,7 +12,7 @@ All paths below are relative to your project unless marked as kit paths.
 
 | Symptom | What to do |
 |---|---|
-| The installer says “nothing to do” but a file is stale | See [the skip checks](#when-install-skips-itself). Use `--force` to rebuild shared files or `make -C .codex sync-agents` from the project to refresh generated files. |
+| The installer says “nothing to do” but a file is stale | See [the skip checks](#when-install-skips-itself). Use `--force` to rebuild shared files or `node .agent-kit/sync/sync.mjs` from the project to refresh generated files. |
 | The installer finished but instructions or agents are missing | Check the install report. Restore the [required tools](#required-tools) and rerun the install with `--force`. A matching version stamp can otherwise skip the repair. |
 | Settings could not be merged | Keep a backup. Review the proposed entries printed by the installer and apply them manually or fix the file format and reinstall with `--force`. [Configuration details](#seeds-refresh-only-while-untouched) |
 | Two instruction sets load | Check the [tool-specific limits](#only-the-kits-instructions-load), trust and the checkout directory name. |
@@ -21,19 +21,19 @@ All paths below are relative to your project unless marked as kit paths.
 
 ### Required tools
 
-Use Bash on macOS or Linux, or WSL on Windows. Git for Windows alone lacks Make and Python 3.
+Consumer installs and project-local regeneration require only **Node.js ≥ 22.0.0** and **Git ≥ 2.20.0**
+— no Make, Python or `npm install` is needed. Run `./install.sh` on macOS or Linux (requires Bash),
+or run `node install.mjs` directly on macOS, Linux and Windows (no `.cmd` wrapper). Platform parity
+is verified on macOS arm64; native Windows and Linux hosts have not been tested on real machines yet.
 
-- **Git** supplies the history for version stamps, skip checks and seed refresh. A downloaded archive
-  cannot prove an existing kit seed is untouched.
-- **Make** generates instructions and agents. Without it, Codex, Cursor and Copilot files may be missing
-  or stale, and the Codex reviewer is deleted. Antigravity gets no rules or agents on a first install.
-  On later installs its existing rule includes still read the live docs, but agents can become stale.
-- **Python 3** merges Claude exclusions, VS Code settings and Antigravity manifest and hook entries.
-  Without it, follow the printed instructions to merge them manually. Codex's generated
-  `developer_instructions` block cannot be written either.
-- **Node.js** runs scripts for planning, execution, UI checks and session transfer. The installer
-  itself does not use Node. Without it the Antigravity hook cannot approve commands automatically
-  and the verifier skips plan lint and session transfer tests.
+- **Node.js (≥ 22.0.0)** runs `install.mjs`, project-local sync (`node .agent-kit/sync/sync.mjs`),
+  JSON and TOML config merges, planning lint, UI checks, session transfer and the Antigravity
+  permission hook. If Node is missing or below 22.0.0, the installer exits `2` before writing anything.
+- **Git (≥ 2.20.0)** supplies the history for version stamps, skip checks and seed refresh. If `git`
+  is missing or below 2.20.0, the installer exits `2` before writing anything. A downloaded non-Git
+  archive still installs as `unversioned`, but cannot prove an existing kit seed is untouched.
+- **Project-local sync (`node .agent-kit/sync/sync.mjs`)** requires only **Node.js ≥ 22.0.0** — no
+  Git, Make, Python or catalog checkout.
 
 ### When install skips itself
 
@@ -45,7 +45,7 @@ elsewhere can go unnoticed. Use `--force` to rebuild. A reset always runs.
 An unversioned kit always runs. A versioned external stacks root still supplies a history for its own seeds.
 
 A skill doc-list drift warning at the end of an install does not mean it failed: the check is advisory. The skills are kit-owned, so report the drift upstream rather than edit them;
-`make -C .codex sync-agents` re-runs the lint.
+`node .agent-kit/sync/sync.mjs` re-runs the lint.
 
 ## What each install touches
 
@@ -54,9 +54,9 @@ Preview with `--check` before using `--reset-defaults`, which also replaces edit
 
 | Path | Every install | With `--reset-defaults` |
 |---|---|---|
-| `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,agents}` · `.codex/Makefile` · `.codex/sync-codex-config.py` · `.user-kit/` | **wiped and rebuilt**: anything else placed there is erased | same |
+| `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,agents}` · `.user-kit/` | **wiped and rebuilt**: anything else placed there is erased (stale `.codex/Makefile` and `.codex/sync-codex-config.py` from older installs are also removed) | same |
 | Skills and `.user-kit/` assets an add-on installer delivered ([the extension guide](private-overlay.md)) | **removed** | same |
-| Generated: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` · `.agents/agents/*.md` | **regenerated** (needs `make`). A same-named `.agents/rules/` or `.agents/agents/` file without the generated marker is yours: kept, with a warning. An agent naming a Claude tool with no Antigravity mapping is skipped, with a warning | same |
+| Generated: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` · `.agents/agents/*.md` | **regenerated** via `node .agent-kit/sync/sync.mjs`. A same-named `.agents/rules/` or `.agents/agents/` file without the generated marker is yours: kept, with a warning. An agent naming a Claude tool with no Antigravity mapping is skipped, with a warning | same |
 | Seeds: `.claude/CLAUDE.md` · `.codex/rules/default.rules` · `.cursor/permissions.json` | seeded if absent · **refreshed** if untouched · **kept** if edited | **replaced** |
 | Seed: `.claude/settings.json` | as above, then `claudeMdExcludes` is merged in | **replaced**, then the key is re-added |
 | Seed: `.vscode/settings.json` | as above, and the two `chat.*` keys are merged into an existing file | **replaced** |
@@ -72,9 +72,10 @@ Preview with `--check` before using `--reset-defaults`, which also replaces edit
 | Everything else in the project | never touched | never touched |
 
 **Copilot backup.** Keep your own copy of `.github/copilot-instructions.md`. Before regenerating
-that file, Make copies it to `.github/copilot-instructions.md.pre-agent-kit` if it lacks the kit's
-generated marker. Replacing it with another unmarked file can overwrite the previous backup on
-the next sync. Move instructions you want to keep to `.github/instructions/*.instructions.md`.
+that file, the sync generator copies it to `.github/copilot-instructions.md.pre-agent-kit` if it lacks
+the kit's generated marker (both current Node markers and legacy Make markers are recognized). Replacing
+it with another unmarked file can overwrite the previous backup on the next sync. Move instructions you
+want to keep to `.github/instructions/*.instructions.md`.
 
 ### What to commit in your project
 
@@ -84,8 +85,8 @@ the next sync. Move instructions you want to keep to `.github/instructions/*.ins
 | `.agent-kit-local/`: `context/`, `structure.yml`, `planning/`, module memory | **Yes**, after removing personal material | Review the reset exceptions below. |
 | `.agent-kit-local/sessions/` | No | Temporary `/session-port` handoffs, deleted when loaded; the folder's own `.gitignore` keeps them out. |
 | `.synced-from` | **Yes**, with the seeds | It is the baseline an install uses to prove a seed untouched. Without it every seed counts as edited and never refreshes. It holds your local kit path, so it changes on each install. |
-| Shared trees: `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,agents,Makefile,sync-codex-config.py}` | **Your call** | Committed: a teammate or CI gets the layer without running install, and the diff shows what a kit upgrade changed, at the cost of a large diff each time. Ignored: a smaller repo and quiet diffs, but everyone must run install before the agent has its skills. |
-| Generated files: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` · `.agents/agents/*.md` | **Your call** | Committed: a teammate without `make` still gets the instructions and the Antigravity agents. The Antigravity rules also stay correct when a doc changes, because they only include it. Ignored: no diff on every install. |
+| Shared trees: `.agent-kit/` · `.claude/{skills,agents}` · `.codex/{skills,agents}` | **Your call** | Committed: a teammate or CI gets the layer without running install, and the diff shows what a kit upgrade changed, at the cost of a large diff each time. Ignored: a smaller repo and quiet diffs, but everyone must run install before the agent has its skills. |
+| Generated files: `.codex/AGENTS.md` · `.codex/agents/code-reviewer.md` · `.cursor/rules/agent-kit.mdc` · `.github/copilot-instructions.md` · `.agents/rules/agent-kit-*.md` · `.agents/agents/*.md` | **Your call** | Committed: a teammate can inspect or use the instructions without re-running `node .agent-kit/sync/sync.mjs`. The Antigravity rules also stay correct when a doc changes, because they only include it. Ignored: no diff on every install. |
 | `.claude/settings.local.json` | No | Personal, and the kit does not use it. |
 
 ⚠ **`.agent-kit-local/` holds two natures.** `context/` and a declared module dir are seeds and are replaced
@@ -196,6 +197,14 @@ skipping one only once its lever is confirmed in place. Limits:
 A reinstall delivers every kit change, but `structure.yml` is yours and install never writes it, so a change
 to a declared value needs a second step from you.
 
+- **Node-only installer and sync (`.codex/Makefile` and `.codex/sync-codex-config.py` retired).**
+  Installation and regeneration now run on **Node.js ≥ 22** and **Git ≥ 2.20** with no Make or Python.
+  Reinstalling removes stale `.codex/Makefile` and `.codex/sync-codex-config.py` files automatically and
+  recognizes legacy Make markers in `.codex/config.toml`, `.github/copilot-instructions.md`,
+  `.agents/rules/` and `.agents/agents/` without clobbering user content or creating spurious backups.
+  To regenerate after editing context docs, run `node .agent-kit/sync/sync.mjs` instead of
+  `make -C .codex sync-agents`. If you edited any permission seed, add the grant for
+  `node .agent-kit/sync/sync.mjs` (in that seed's format) so agents can re-sync without prompting.
 - **`frameworks.frontend: svelte5` → `svelte`.** `framework-svelte5.md` is now `framework-svelte.md`, in
   `.agent-kit/frontend/` and in any stack that shipped one. A clean break with no alias, so change two
   things together: edit `.agent-kit-local/structure.yml` **and** reinstall (or reinstall, then run

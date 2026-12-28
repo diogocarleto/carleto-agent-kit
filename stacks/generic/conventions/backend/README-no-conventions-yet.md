@@ -37,5 +37,5 @@ One topic per file. Useful first four:
 | `api.md` | the transport boundary — status codes, payload shape, errors |
 
 `/backend` and the reviewers **glob** this directory, so adding or renaming a file needs no edit to any
-skill, agent or Makefile. Once your own stack exists, install it instead of `generic` — this file then
+skill, agent or sync generator. Once your own stack exists, install it instead of `generic` — this file then
 stops being installed.

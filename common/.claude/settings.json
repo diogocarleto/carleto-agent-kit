@@ -16,6 +16,7 @@
       "Bash(node .agent-kit/ui/detect.mjs:*)",
       "Bash(node .agent-kit/planning/plan-lint.mjs:*)",
       "Bash(node .agent-kit/sessions/sessions.mjs:*)",
+      "Bash(node .agent-kit/sync/sync.mjs:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
       "Bash(git tag:*)",

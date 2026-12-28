@@ -595,7 +595,7 @@ export function syncCodexConfig(
     configPath = path.join(projectRoot, ".codex", "config.toml"),
     agentsPath = path.join(projectRoot, ".codex", "AGENTS.md"),
     tier0Docs = TIER0_DOCS,
-    openMarker = CODEX_BLOCK_OPEN,
+    openMarker = CODEX_BLOCK_OPEN_NODE,
     checkTier0TripleQuote = true,
   } = {},
 ) {

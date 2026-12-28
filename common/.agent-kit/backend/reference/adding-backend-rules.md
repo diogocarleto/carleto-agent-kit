@@ -24,7 +24,7 @@ means different things per stack (`core.md` already declines `Result`, `Summary`
 a framework, tool or test idiom.
 
 **A new concern is a file drop** — `<concern>.md` beside `core.md`. Every skill and reviewer that reads the
-directory globs it, so no skill, agent or Makefile needs an edit — plus its one-line pointer in each stack's backend docs (`verify.sh` fails without it). ⚠ Every file here loads on every backend
+directory globs it, so no skill, agent or sync generator needs an edit — plus its one-line pointer in each stack's backend docs (`verify.sh` fails without it). ⚠ Every file here loads on every backend
 task on every stack: add one for a distinct topic, a section of `core.md` otherwise.
 
 **A stack's `code-style.md`** opens with the one-line "Read together with `.agent-kit/backend/core.md`"

@@ -21,4 +21,4 @@ When invoked:
 
 ## Shared Review Rules
 
-<!-- Generated from every *.md under .agent-kit/common/process/review/ + .agent-kit/common/process/authoring/, .agent-kit-local/context/architecture.md, every *.md under .agent-kit/common/conventions/backend/ + .agent-kit/common/conventions/frontend/ (depth-1; messaging/ and recipes/ companions excluded), every *.md directly under .agent-kit/backend/ (depth-1), .agent-kit/persistence/core.md + its depth-1 persistence-*.md variants, and .agent-kit/frontend/core.md + its depth-1 framework-*.md variants. Edit any of those, then run: make -C .codex sync-agents -->
+<!-- Generated from every *.md under .agent-kit/common/process/review/ + .agent-kit/common/process/authoring/, .agent-kit-local/context/architecture.md, every *.md under .agent-kit/common/conventions/backend/ + .agent-kit/common/conventions/frontend/ (depth-1; messaging/ and recipes/ companions excluded), every *.md directly under .agent-kit/backend/ (depth-1), .agent-kit/persistence/core.md + its depth-1 persistence-*.md variants, and .agent-kit/frontend/core.md + its depth-1 framework-*.md variants. Edit any of those, then run: node .agent-kit/sync/sync.mjs -->

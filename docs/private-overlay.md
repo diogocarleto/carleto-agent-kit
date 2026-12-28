@@ -50,8 +50,8 @@ that it recognizes an add-on's residue so a core-only reinstall can remove it.
 4. **Stamp every skill dir** you deliver, in both mirrors, with a `.synced-from` file whose first line is
    `skill: <name>`. The tooling keys on the file being there; the content is for people, so add the
    version and source if you want them.
-5. **Regenerate Codex after layering.** `make -C <target>/.codex sync-generate` adds each new skill to the
-   pointer list under `## Additional Skills`; `make -C <target>/.codex validate-skills` then checks the
+5. **Regenerate Codex after layering.** `node <target>/.agent-kit/sync/sync.mjs sync-generate` adds each new skill to the
+   pointer list under `## Additional Skills`; `node <target>/.agent-kit/sync/sync.mjs validate-skills` then checks the
    Claude and Codex mirrors of every stamped skill name the same convention files, as it does for the core's.
    Run it advisory, as `install.sh` does: a doc-list mismatch should not strand a delivery that completed.
 
@@ -115,8 +115,8 @@ for a in "$HERE"/addons/*/; do
 done
 
 # 3. Codex only learns of the new skills now
-make -C "$TARGET/.codex" sync-generate
-make -C "$TARGET/.codex" validate-skills || echo "skill doc-list drift (above); the install completed" >&2
+node "$TARGET/.agent-kit/sync/sync.mjs" sync-generate
+node "$TARGET/.agent-kit/sync/sync.mjs" validate-skills || echo "skill doc-list drift (above); the install completed" >&2
 ```
 
 Pass `--force` and `--reset-defaults` straight through; they are `install.sh`'s. Step 0 above checks

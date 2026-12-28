@@ -2,7 +2,7 @@
 
 Convention docs load by **directory glob**, not by enumerated filename. A stack varies the *files
 inside* these folders; it never invents a new top-level folder. This is what lets the agent kit work
-unmodified across tech stacks: skills/agents/Makefile name fixed directories and read whatever `.md`
+unmodified across tech stacks: skills, agents and sync generators name fixed directories and read whatever `.md`
 files live there.
 
 ## Layout
@@ -35,7 +35,7 @@ files live there.
   `/dcr`) that composes with the parent layer skill.
 - ⚠ **Default to a depth-1 `.md`; a companion is a KIT change, not a stack change.** Dropping
   `caching.md` into `backend/` costs one file and nothing else. A `backend/caching/` companion needs a
-  skill in **both** harness mirrors, an entry in the Makefile's parity list *and* its skill-pointer
+  skill in **both** harness mirrors, an entry in `.agent-kit/sync/generate.mjs`'s parity list *and* its skill-pointer
   list, and — because that skill then fires on **every** stack, including ones with no such layer — a
   neutral `core.md` of its own under `.agent-kit/`, telling it what to do when the directory is absent
   (see how `/messaging`, `/dcr` and `/migrate` do it). Earn that only when the concern is one of many in the layer and most tasks
@@ -66,5 +66,5 @@ files live there.
 
 ## Adding or renaming a convention doc
 
-Drop a `.md` into the right layer (or companion) folder. No skill, agent, or Makefile edit is needed —
+Drop a `.md` into the right layer (or companion) folder. No skill, agent, or sync generator edit is needed —
 they glob the directory.
