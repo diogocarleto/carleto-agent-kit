@@ -553,8 +553,27 @@ function splitLinesPy(text) {
   return lines;
 }
 
+// Scans lines with exact raw offsets so user content outside the generated block can be sliced verbatim
+// (preserving mixed LF/CRLF line endings and presence/absence of a final trailing newline).
+function scanRawLines(text) {
+  const out = [];
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    const start = i;
+    while (i < len && text[i] !== "\n" && text[i] !== "\r") i++;
+    const end = i;
+    if (i < len) {
+      if (text[i] === "\r" && i + 1 < len && text[i + 1] === "\n") i += 2;
+      else i += 1;
+    }
+    out.push({ text: text.slice(start, end), start, end, lineEnd: i });
+  }
+  return out;
+}
+
 // Strips the top-anchored generated block from a .codex/config.toml file (returns Buffer).
-// Recognizes both the legacy Make marker and the Node sync marker.
+// Recognizes both the legacy Make marker and the Node sync marker, preserving exact raw suffix bytes.
 export function stripCodexConfigBlock(filePath) {
   let isFile = false;
   try {
@@ -569,22 +588,102 @@ export function stripCodexConfigBlock(filePath) {
   } catch {
     return blob;
   }
-  const nl = raw.includes("\r\n") ? "\r\n" : "\n";
-  const lines = splitLinesPy(raw);
-  if (lines.length === 0 || !isOpenMarkerLine(lines[0])) return blob;
+  const lines = scanRawLines(raw);
+  if (lines.length === 0 || !isOpenMarkerLine(lines[0].text)) return blob;
 
   let closeIdx = -1;
   for (let idx = 1; idx < lines.length; idx++) {
-    if (lines[idx] === CODEX_BLOCK_CLOSE) {
+    if (lines[idx].text === CODEX_BLOCK_CLOSE) {
       closeIdx = idx;
       break;
     }
   }
   if (closeIdx === -1) return blob;
-  const rest = lines.slice(closeIdx + 1);
-  const trailingNl = raw.endsWith("\n") || raw.endsWith("\r");
-  const outText = rest.length > 0 ? rest.join(nl) + (trailingNl ? nl : "") : "";
-  return encodeTextMeta(outText, { bom });
+  return encodeTextMeta(raw.slice(lines[closeIdx].lineEnd), { bom });
+}
+
+// Read-only preflight check for predictable Codex sync failures (malformed user TOML or ''' in Tier-0 docs)
+// so install.mjs can refuse before wiping kit-owned trees. Orphan markers and foreign root keys are
+// non-fatal warnings in syncCodexConfig and therefore pass preflight.
+export function preflightCodexConfig({ configPath, tier0Entries = [], checkConfig = true } = {}) {
+  for (const { rel, abs } of tier0Entries) {
+    if (abs && fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+      const docText = fs.readFileSync(abs, "utf8");
+      if (docText.includes(Q3)) {
+        return {
+          ok: false,
+          error: `ERROR: ../${rel} contains '''  — would end the developer_instructions TOML literal early`,
+        };
+      }
+    }
+  }
+
+  if (!checkConfig || !configPath || !fs.existsSync(configPath) || !fs.statSync(configPath).isFile()) {
+    return { ok: true, error: "" };
+  }
+
+  const blob = fs.readFileSync(configPath);
+  const bom = blob.length >= 3 && blob[0] === 0xef && blob[1] === 0xbb && blob[2] === 0xbf;
+  let raw;
+  try {
+    raw = STRICT_UTF8.decode(bom ? blob.subarray(3) : blob);
+  } catch {
+    return { ok: false, error: `ERROR: ${configPath} is not valid UTF-8 — left unchanged.` };
+  }
+
+  const nl = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = scanRawLines(raw);
+  let openI = null;
+  let closeI = null;
+  if (lines.length > 0 && isOpenMarkerLine(lines[0].text)) {
+    openI = 0;
+    for (let idx = 1; idx < lines.length; idx++) {
+      if (lines[idx].text === CODEX_BLOCK_CLOSE) {
+        closeI = idx;
+        break;
+      }
+    }
+  }
+  if (openI !== null && closeI === null) {
+    return { ok: true, error: "" };
+  }
+
+  let seenTable = false;
+  for (let idx = closeI !== null ? closeI + 1 : 0; idx < lines.length; idx++) {
+    const stripped = lines[idx].text.trim();
+    if (stripped.startsWith("[")) {
+      seenTable = true;
+      continue;
+    }
+    if (!seenTable && isKeyLine(stripped, CODEX_INSTRUCTIONS_KEY)) {
+      return { ok: true, error: "" };
+    }
+  }
+
+  const restRaw = openI !== null ? raw.slice(lines[closeI].lineEnd) : raw;
+  const probeBlock = [
+    CODEX_BLOCK_OPEN_NODE,
+    `${CODEX_INSTRUCTIONS_KEY} = ${Q3}`,
+    "probe",
+    Q3,
+    CODEX_BLOCK_CLOSE,
+  ].join(nl);
+  const probeContent = restRaw.length > 0 ? `${probeBlock}${nl}${restRaw}` : `${probeBlock}${nl}`;
+  try {
+    const parsed = parseToml(probeContent);
+    if (String(parsed[CODEX_INSTRUCTIONS_KEY] ?? "").replace(/\r\n/g, "\n") !== "probe\n") {
+      return {
+        ok: false,
+        error: `ERROR: ${configPath} would not parse back with ${CODEX_INSTRUCTIONS_KEY} intact — fix it (or pass --reset-defaults); nothing was touched.`,
+      };
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: `ERROR: ${configPath} is not valid TOML (${err.message}) — fix it (or pass --reset-defaults); nothing was touched.`,
+    };
+  }
+  return { ok: true, error: "" };
 }
 
 // Writes the developer_instructions block into <projectRoot>/.codex/config.toml from .codex/AGENTS.md.
@@ -640,11 +739,11 @@ export function syncCodexConfig(
 
   let bom = false;
   let nl = "\n";
+  let raw = "";
   let oldLines = [];
   if (fs.existsSync(configPath)) {
     const blob = fs.readFileSync(configPath);
     bom = blob.length >= 3 && blob[0] === 0xef && blob[1] === 0xbb && blob[2] === 0xbf;
-    let raw;
     try {
       raw = STRICT_UTF8.decode(bom ? blob.subarray(3) : blob);
     } catch {
@@ -657,15 +756,15 @@ export function syncCodexConfig(
       };
     }
     nl = raw.includes("\r\n") ? "\r\n" : "\n";
-    oldLines = splitLinesPy(raw);
+    oldLines = scanRawLines(raw);
   }
 
   let openI = null;
   let closeI = null;
-  if (oldLines.length > 0 && isOpenMarkerLine(oldLines[0])) {
+  if (oldLines.length > 0 && isOpenMarkerLine(oldLines[0].text)) {
     openI = 0;
     for (let idx = 1; idx < oldLines.length; idx++) {
-      if (oldLines[idx] === CODEX_BLOCK_CLOSE) {
+      if (oldLines[idx].text === CODEX_BLOCK_CLOSE) {
         closeI = idx;
         break;
       }
@@ -689,7 +788,7 @@ export function syncCodexConfig(
   let foreignI = null;
   let seenTable = false;
   for (let idx = closeI !== null ? closeI + 1 : 0; idx < oldLines.length; idx++) {
-    const stripped = oldLines[idx].trim();
+    const stripped = oldLines[idx].text.trim();
     if (stripped.startsWith("[")) {
       seenTable = true;
       continue;
@@ -715,10 +814,9 @@ export function syncCodexConfig(
     };
   }
 
-  const blockLines = [openMarker, `${CODEX_INSTRUCTIONS_KEY} = ${Q3}`, ...splitLinesPy(body), Q3, CODEX_BLOCK_CLOSE];
-  const rest = openI !== null ? oldLines.slice(closeI + 1) : oldLines;
-  const newLines = [...blockLines, ...rest];
-  const newContent = newLines.join(nl) + nl;
+  const blockText = [openMarker, `${CODEX_INSTRUCTIONS_KEY} = ${Q3}`, ...splitLinesPy(body), Q3, CODEX_BLOCK_CLOSE].join(nl);
+  const restRaw = openI !== null ? raw.slice(oldLines[closeI].lineEnd) : raw;
+  const newContent = restRaw.length > 0 ? `${blockText}${nl}${restRaw}` : `${blockText}${nl}`;
 
   // Mandatory TOML 1.0 readback validation before touching disk.
   let verified = false;

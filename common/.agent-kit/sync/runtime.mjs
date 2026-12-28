@@ -286,14 +286,70 @@ export function writeFileAtomic(filePath, content, { defaultMode = 0o644, prefix
   }
 }
 
+// Verifies that no intermediate parent directory between rootDir and relPath is a symlink
+// escaping rootDir's physical path (or a broken symlink). Leaf paths are intentionally not
+// rejected here: leaf owned-dir symlinks are unlinked without traversal by safeRemoveOwned,
+// and leaf seed-file symlinks are preserved in place by writeFileAtomic.
+export function assertOwnedParentBoundary(rootDir, relPath, { toolName = "install.mjs" } = {}) {
+  const rootPhysical = physicalDir(rootDir);
+  if (!rootPhysical) {
+    throw new PreflightError(`${toolName}: target root does not exist: ${rootDir} — nothing was touched`, EXIT_USAGE);
+  }
+  const parts = String(relPath ?? "")
+    .split(/[\\/]+/)
+    .filter(Boolean);
+  let cur = rootPhysical;
+  const walked = [];
+  for (let i = 0; i < parts.length - 1; i++) {
+    const seg = parts[i];
+    if (seg === "." || seg === "..") {
+      throw new PreflightError(`${toolName}: unsafe relative path '${relPath}' — nothing was touched`, EXIT_USAGE);
+    }
+    walked.push(seg);
+    cur = path.join(cur, seg);
+    let lst;
+    try {
+      lst = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && err.code === "ENOENT") return;
+      throw err;
+    }
+    if (lst.isSymbolicLink()) {
+      const resolved = physicalDir(cur);
+      const inside =
+        Boolean(resolved) && (resolved === rootPhysical || resolved.startsWith(`${rootPhysical}${path.sep}`));
+      if (!inside) {
+        throw new PreflightError(
+          `${toolName}: refusing to traverse symlinked parent directory '${walked.join("/")}' outside target (${rootDir}) — nothing was touched`,
+          EXIT_USAGE,
+        );
+      }
+    }
+  }
+}
+
 // Strips trailing separators so POSIX lstat unlinks a symlinked owned dir instead of traversing it.
-export function safeRemoveOwned(targetPath) {
+// When withinRoot is provided, refuses to traverse any symlinked parent directory escaping withinRoot.
+export function safeRemoveOwned(targetPath, { withinRoot = null, toolName = "install.mjs" } = {}) {
   if (!targetPath || typeof targetPath !== "string") {
     throw new Error("safeRemoveOwned: empty target path");
   }
   const cleaned = path.resolve(targetPath);
   if (cleaned === path.parse(cleaned).root) {
     throw new Error(`safeRemoveOwned: refusing to remove filesystem root (${cleaned})`);
+  }
+  if (withinRoot) {
+    const rootPhysical = physicalDir(withinRoot);
+    if (!rootPhysical) {
+      throw new PreflightError(`${toolName}: target root does not exist: ${withinRoot} — nothing was touched`, EXIT_USAGE);
+    }
+    const rel = path.relative(path.resolve(withinRoot), cleaned);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw new PreflightError(`${toolName}: path '${targetPath}' escapes target root '${withinRoot}' — nothing was touched`, EXIT_USAGE);
+    }
+    assertOwnedParentBoundary(rootPhysical, rel, { toolName });
+    fs.rmSync(path.join(rootPhysical, rel), { recursive: true, force: true });
+    return;
   }
   fs.rmSync(cleaned, { recursive: true, force: true });
 }

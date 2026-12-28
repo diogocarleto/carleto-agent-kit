@@ -1552,6 +1552,10 @@ const simStacksPhys = fs.realpathSync(path.join(simCore, "stacks"));
 for (const s of [
   ".agent-kit/common/process/shell-hygiene.md",
   ".agent-kit/common/conventions/placeholder.md",
+  ".agent-kit/sync/runtime.mjs",
+  ".agent-kit/sync/generate.mjs",
+  ".agent-kit/sync/json-merge.mjs",
+  ".agent-kit/sync/toml.mjs",
   ".agent-kit/sync/sync.mjs",
   ".claude/skills/backend/SKILL.md",
   ".codex/skills/backend/SKILL.md",
@@ -1577,7 +1581,15 @@ const stResidue = inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg
 check(!stResidue.shouldSkip && stResidue.addonResidue, "stamped add-on skill blocks skip guard");
 fs.rmSync(path.join(simTarget, ".claude", "skills", "addon"), { recursive: true, force: true });
 
-// Missing sentinel triggers repair instead of skipping
+// Missing sentinel (including generate.mjs) triggers repair instead of skipping
+fs.unlinkSync(path.join(simTarget, ".agent-kit", "sync", "generate.mjs"));
+const stMissingGen = inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg });
+check(
+  !stMissingGen.shouldSkip && stMissingGen.repairNeeded && stMissingGen.missingSentinels.includes(".agent-kit/sync/generate.mjs"),
+  "missing generate.mjs sentinel triggers repair instead of skip",
+);
+fs.writeFileSync(path.join(simTarget, ".agent-kit", "sync", "generate.mjs"), "ok\n");
+
 fs.unlinkSync(path.join(simTarget, ".agent-kit", "sync", "sync.mjs"));
 const stDamaged = inspectInstallState(simReq, { srcDir: simCore, gitOpts: gitCfg });
 check(!stDamaged.shouldSkip && stDamaged.repairNeeded && stDamaged.missingSentinels.includes(".agent-kit/sync/sync.mjs"), "missing sentinel triggers repair instead of skip");
@@ -1893,8 +1905,14 @@ if (process.platform !== "win32") {
   fs.mkdirSync(path.join(upgTarget, ".agents", "agents"), { recursive: true });
 
   // Simulate an older project installed with legacy Make/Python files and legacy Make markers
-  fs.writeFileSync(path.join(upgTarget, ".codex", "Makefile"), "# legacy Makefile\n");
-  fs.writeFileSync(path.join(upgTarget, ".codex", "sync-codex-config.py"), "# legacy python\n");
+  fs.writeFileSync(
+    path.join(upgTarget, ".codex", "Makefile"),
+    "TIER0_DOCS = ../.agent-kit/common/process/planning.md\nsync-codex-config:\n\t@true\n",
+  );
+  fs.writeFileSync(
+    path.join(upgTarget, ".codex", "sync-codex-config.py"),
+    "# >>> agent-kit generated\ndeveloper_instructions = ''\n",
+  );
   fs.writeFileSync(
     path.join(upgTarget, ".codex", "config.toml"),
     "# >>> agent-kit generated: do not edit — make -C .codex sync-agents\n" +
@@ -1959,6 +1977,112 @@ if (process.platform !== "win32") {
       fs.readFileSync(path.join(upgTarget, ".codex", "AGENTS.md"), "utf8").includes("T9.1 resync edit") &&
       fs.readFileSync(path.join(upgTarget, ".codex", "config.toml"), "utf8").includes("T9.1 resync edit"),
     `T9.1 project-local resync without Make/Python/Git failed: exit=${resyncRes.status} err=${resyncRes.stderr}`,
+  );
+}
+
+// ---- Post-cutover hardening regression tests (6 independent-review findings) ----
+{
+  // Finding 1: symlinked parent directory (.codex -> external dir) is refused before cleanup/write
+  if (process.platform !== "win32") {
+    const extCodex = path.join(tmp, "external-codex-parent");
+    fs.mkdirSync(path.join(extCodex, "skills", "custom"), { recursive: true });
+    fs.writeFileSync(path.join(extCodex, "skills", "custom", "SKILL.md"), "# External skill\n");
+    const symParentTarget = path.join(tmp, "sym-parent-target");
+    fs.mkdirSync(symParentTarget, { recursive: true });
+    fs.symlinkSync(extCodex, path.join(symParentTarget, ".codex"));
+
+    const symRes = spawnSync(process.execPath, [installMjsPath, "generic", symParentTarget], {
+      env: nodeAndGitEnv,
+      encoding: "utf8",
+    });
+    check(
+      symRes.status === EXIT_USAGE && symRes.stderr.includes("symlinked parent directory"),
+      `symlinked parent dir refused: exit=${symRes.status} err=${symRes.stderr}`,
+    );
+    check(
+      fs.existsSync(path.join(extCodex, "skills", "custom", "SKILL.md")) &&
+        !fs.existsSync(path.join(extCodex, "skills", "backend")),
+      "symlinked parent dir refusal left external directory completely untouched",
+    );
+  }
+
+  // Finding 2: non-kit .codex/Makefile (file AND directory) preserved on install
+  const userMkFileTarget = path.join(tmp, "user-makefile-file");
+  fs.mkdirSync(path.join(userMkFileTarget, ".codex"), { recursive: true });
+  fs.writeFileSync(path.join(userMkFileTarget, ".codex", "Makefile"), "all:\n\techo custom\n");
+  const mkFileRes = spawnSync(process.execPath, [installMjsPath, "generic", userMkFileTarget], {
+    env: nodeAndGitEnv,
+    encoding: "utf8",
+  });
+  check(
+    mkFileRes.status === 0 &&
+      fs.readFileSync(path.join(userMkFileTarget, ".codex", "Makefile"), "utf8") === "all:\n\techo custom\n",
+    "fresh project's own .codex/Makefile file is preserved",
+  );
+
+  const userMkDirTarget = path.join(tmp, "user-makefile-dir");
+  fs.mkdirSync(path.join(userMkDirTarget, ".codex", "Makefile"), { recursive: true });
+  fs.writeFileSync(path.join(userMkDirTarget, ".codex", "Makefile", "keep.txt"), "precious\n");
+  const mkDirRes = spawnSync(process.execPath, [installMjsPath, "generic", userMkDirTarget], {
+    env: nodeAndGitEnv,
+    encoding: "utf8",
+  });
+  check(
+    mkDirRes.status === 0 &&
+      fs.readFileSync(path.join(userMkDirTarget, ".codex", "Makefile", "keep.txt"), "utf8") === "precious\n",
+    "directory named .codex/Makefile is preserved and never recursively deleted",
+  );
+
+  // Finding 3: malformed TOML fails in BOTH --check and real install BEFORE Step 1 wipe (personal skill survives)
+  const badTomlTarget = path.join(tmp, "bad-toml-preflight");
+  fs.mkdirSync(badTomlTarget, { recursive: true });
+  check(
+    spawnSync(process.execPath, [installMjsPath, "generic", badTomlTarget], { env: nodeAndGitEnv, encoding: "utf8" }).status === 0,
+    "seed bad-toml-preflight target",
+  );
+  fs.mkdirSync(path.join(badTomlTarget, ".claude", "skills", "personal-x"), { recursive: true });
+  fs.writeFileSync(path.join(badTomlTarget, ".claude", "skills", "personal-x", "SKILL.md"), "# Mine\n");
+  fs.writeFileSync(path.join(badTomlTarget, ".claude", "skills", "personal-x", ".synced-from"), "skill: personal-x\n");
+  fs.writeFileSync(path.join(badTomlTarget, ".codex", "config.toml"), 'model = "unclosed\n');
+
+  const badCheck = spawnSync(process.execPath, [installMjsPath, "generic", badTomlTarget, "--check"], {
+    env: nodeAndGitEnv,
+    encoding: "utf8",
+  });
+  check(badCheck.status !== 0 && badCheck.stderr.includes("not valid TOML"), `--check refuses malformed TOML: exit=${badCheck.status}`);
+
+  const badReal = spawnSync(process.execPath, [installMjsPath, "generic", badTomlTarget], {
+    env: nodeAndGitEnv,
+    encoding: "utf8",
+  });
+  check(badReal.status !== 0 && badReal.stderr.includes("not valid TOML"), `real install refuses malformed TOML before wipe: exit=${badReal.status}`);
+  check(
+    fs.existsSync(path.join(badTomlTarget, ".claude", "skills", "personal-x", "SKILL.md")),
+    "malformed TOML refusal leaves existing personal skill untouched (no wipe before failure)",
+  );
+
+  // Finding 6: mixed LF/CRLF and no trailing newline outside generated block are preserved byte-for-byte
+  const mixedDir = path.join(tmp, "toml-mixed-eol");
+  fs.mkdirSync(mixedDir, { recursive: true });
+  const mixedCfg = path.join(mixedDir, "config.toml");
+  const mixedAgents = path.join(mixedDir, "AGENTS.md");
+  fs.writeFileSync(mixedAgents, "# Body\n");
+  const mixedUserContent = 'a = "crlf"\r\nb = "lf"\nc = "no-eof-nl"';
+  fs.writeFileSync(mixedCfg, mixedUserContent);
+  const mixedRes = syncCodexConfig(mixedDir, {
+    configPath: mixedCfg,
+    agentsPath: mixedAgents,
+    checkTier0TripleQuote: false,
+  });
+  check(mixedRes.ok && mixedRes.written, "syncCodexConfig succeeds on mixed-EOL no-trailing-newline config.toml");
+  const mixedAfter = fs.readFileSync(mixedCfg, "utf8");
+  check(
+    mixedAfter.endsWith(mixedUserContent),
+    `syncCodexConfig preserved mixed LF/CRLF and missing final newline verbatim: ${JSON.stringify(mixedAfter.slice(-40))}`,
+  );
+  check(
+    stripCodexConfigBlock(mixedCfg).toString("utf8") === mixedUserContent,
+    "stripCodexConfigBlock round-trips mixed-EOL no-trailing-newline user content byte-identically",
   );
 }
 

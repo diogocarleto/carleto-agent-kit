@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   EXIT_USAGE,
   PreflightError,
+  assertOwnedParentBoundary,
   assertPrerequisites,
   gitCatFileExists,
   gitHasTrackedFiles,
@@ -24,8 +25,8 @@ import {
   mergeJsonFile,
   stripClaudeMdExcludes,
 } from "./common/.agent-kit/sync/json-merge.mjs";
-import { stripCodexConfigBlock } from "./common/.agent-kit/sync/toml.mjs";
-import { validateSkills } from "./common/.agent-kit/sync/generate.mjs";
+import { preflightCodexConfig, stripCodexConfigBlock } from "./common/.agent-kit/sync/toml.mjs";
+import { TIER0_DOCS, validateSkills } from "./common/.agent-kit/sync/generate.mjs";
 import { runSyncGenerate } from "./common/.agent-kit/sync/sync.mjs";
 
 export const INSTALL_USAGE = [
@@ -44,6 +45,10 @@ export const INSTALL_USAGE = [
 export const INSTALL_SENTINELS = [
   ".agent-kit/common/process/shell-hygiene.md",
   ".agent-kit/common/conventions",
+  ".agent-kit/sync/runtime.mjs",
+  ".agent-kit/sync/generate.mjs",
+  ".agent-kit/sync/json-merge.mjs",
+  ".agent-kit/sync/toml.mjs",
   ".agent-kit/sync/sync.mjs",
   ".claude/skills/backend/SKILL.md",
   ".codex/skills/backend/SKILL.md",
@@ -475,11 +480,101 @@ const OWNED_TREES = [
   ".claude/agents",
   ".codex/skills",
   ".codex/agents",
+];
+const LEGACY_CLEANUP_FILES = [
+  [".codex/Makefile", "makefile"],
+  [".codex/sync-codex-config.py", "sync-py"],
+];
+const BOUNDARY_CHECK_PATHS = [
+  ...OWNED_TREES,
   ".codex/Makefile",
   ".codex/sync-codex-config.py",
+  ".claude/CLAUDE.md",
+  ".claude/settings.json",
+  ".codex/rules/default.rules",
+  ".codex/config.toml",
+  ".codex/AGENTS.md",
+  ".cursor/permissions.json",
+  ".cursor/rules/agent-kit.mdc",
+  ".vscode/settings.json",
+  ".github/copilot-instructions.md",
+  ".agents/skills.json",
+  ".agents/hooks.json",
+  ".agents/agent-kit-permissions.json",
+  ".agents/rules/agent-kit-planning.md",
+  ".agents/agents/backend-code-reviewer.md",
+  ".agent-kit-local/context/architecture.md",
 ];
 const CLAUDE_BAD_FOLDER_CHARS = /[*?[\]{}!()|"]/;
 const CODEX_BODY_BUDGET = 32768;
+
+// Returns true only when filePath is a regular file (never a directory or symlink) carrying
+// the retired kit artifact's own signature, so unrelated user files or directories are never removed.
+function isLegacyKitFile(filePath, kind) {
+  let lst;
+  try {
+    lst = fs.lstatSync(filePath);
+  } catch {
+    return false;
+  }
+  if (!lst.isFile()) return false;
+  let text;
+  try {
+    text = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return false;
+  }
+  if (kind === "makefile") {
+    return text.includes("TIER0_DOCS") && (text.includes("sync-codex-config") || (text.includes("sync-agents") && text.includes(".agent-kit")));
+  }
+  if (kind === "sync-py") {
+    return text.includes("# >>> agent-kit generated") && text.includes("developer_instructions");
+  }
+  return false;
+}
+
+function preflightInstallMutations(req, state, srcDir, commonDir, gitOpts) {
+  // 1. Ensure no parent directory along any owned/written path is a symlink escaping the target root.
+  for (const rel of BOUNDARY_CHECK_PATHS) {
+    assertOwnedParentBoundary(req.targetPhysical, rel, { toolName: "install.mjs" });
+  }
+
+  // 2. Validate predictable Codex sync inputs (malformed .codex/config.toml or ''' in Tier-0 docs)
+  //    before Step 1 wipes kit-owned trees.
+  const tier0Entries = [];
+  for (const rel of TIER0_DOCS) {
+    if (rel.startsWith(".agent-kit-local/context/")) {
+      const basename = path.basename(rel);
+      const srcFile = path.join(req.stackRoot, req.stack, "context", basename);
+      const destFile = path.join(req.target, ".agent-kit-local", "context", basename);
+      const cls = classifyContextSeed({
+        srcFile,
+        destFile,
+        basename,
+        stack: req.stack,
+        stackRoots: req.stackRoots,
+        resetDefaults: req.resetDefaults,
+        srcDir,
+        prev: state.prev,
+        gitOpts,
+      });
+      const willUseDest = cls.action === "keep" || cls.action === "keep-prev-stack-edited" || cls.action === "up-to-date";
+      tier0Entries.push({ rel, abs: willUseDest ? destFile : srcFile });
+    } else if (rel.startsWith(".agent-kit/")) {
+      tier0Entries.push({ rel, abs: path.join(commonDir, ...rel.split("/")) });
+    }
+  }
+
+  const configPath = path.join(req.target, ".codex", "config.toml");
+  const pre = preflightCodexConfig({
+    configPath,
+    tier0Entries,
+    checkConfig: !req.resetDefaults,
+  });
+  if (!pre.ok) {
+    throw new PreflightError(pre.error, 1);
+  }
+}
 
 function copyFilePreservingMode(src, dest) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -1090,17 +1185,32 @@ export function applyInstall(
     out('   Want a drift check first? See README → "Checking what a reset would cost" — it is never automatic.');
   }
 
+  // 0. Preflight: validate ownership boundaries and predictable Codex sync inputs before any wipe
+  preflightInstallMutations(req, state, srcDir, commonDir, gitOpts);
+
   let cleanDone = false;
   let installDone = false;
   try {
-    // 1. CLEAN kit-owned trees (symlink-safe)
+    // 1. CLEAN kit-owned trees (symlink-safe, bounded within target root)
     for (const owned of OWNED_TREES) {
       const full = path.join(req.target, ...owned.split("/"));
       if (req.check) {
         note(`[check] rm -rf "${full}"`);
       } else {
         cleanDone = true;
-        safeRemoveOwned(full);
+        safeRemoveOwned(full, { withinRoot: req.target, toolName: "install.mjs" });
+      }
+    }
+    for (const [legacyRel, kind] of LEGACY_CLEANUP_FILES) {
+      const full = path.join(req.target, ...legacyRel.split("/"));
+      if (isLegacyKitFile(full, kind)) {
+        if (req.check) {
+          note(`[check] rm -f "${full}"`);
+        } else {
+          cleanDone = true;
+          fs.unlinkSync(full);
+          note(`removed legacy ${legacyRel}`);
+        }
       }
     }
     note("cleaned kit-owned trees (.agent-kit, .user-kit, .claude/{skills,agents}, .codex/{skills,agents})");
