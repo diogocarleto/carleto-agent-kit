@@ -46,6 +46,14 @@ import {
   mergeJsonFile,
   stripClaudeMdExcludes,
 } from "../common/.agent-kit/sync/json-merge.mjs";
+import {
+  CODEX_BLOCK_CLOSE,
+  CODEX_BLOCK_OPEN_NODE,
+  TomlError,
+  parseToml,
+  stripCodexConfigBlock,
+  syncCodexConfig,
+} from "../common/.agent-kit/sync/toml.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const coreRoot = path.join(here, "..");
@@ -1063,6 +1071,284 @@ if (process.platform !== "win32" && typeof process.getuid === "function" && proc
   } finally {
     fs.chmodSync(roDir, 0o755);
   }
+}
+
+// ---- T4.2 & T4.3 (Slice 4 Phase 2): Zero-dep TOML 1.0 parser, syncCodexConfig parity & standalone sync.mjs ----
+
+// 1. Valid TOML 1.0 constructs
+const complexToml = [
+  "# top comment",
+  'title = "Hello \\"World\\" \\u00E9 \\U0001F600"',
+  "bare_key-1 = 1_000",
+  "hex = 0xdead_beef",
+  "oct = 0o755",
+  "bin = 0b1010_0101",
+  "flt = -3.14_15e+2",
+  "inf_val = inf",
+  "nan_val = nan",
+  "flag = true",
+  "date = 2026-12-28",
+  "dt = 2026-12-28T14:30:00Z",
+  "dt_space = 2026-12-28 14:30:00",
+  "tm = 14:30:00.5",
+  "lit = 'C:\\Users\\demo'",
+  'ml_basic = """\nline1\\\n   line2 ""still inside""\n"""',
+  "ml_lit = '''\r\nfirst\r\nsecond ''ok''\r\n'''",
+  'arr = [\n  1,\n  # comment inside array\n  "two",\n  { k = "v", n = 2 },\n]',
+  'a.b.c = "dotted"',
+  '"__proto__" = "safe-proto"',
+  'constructor = "safe-ctor"',
+  "",
+  "[sandbox]",
+  "network_access = false",
+  "",
+  "[[items]]",
+  'name = "first"',
+  "[[items]]",
+  'name = "second"',
+].join("\n");
+
+const parsedComplex = parseToml(complexToml);
+check(parsedComplex.title === 'Hello "World" é 😀', "parseToml decodes escapes and Unicode");
+check(parsedComplex["bare_key-1"] === 1000 && parsedComplex.hex === 0xdeadbeef && parsedComplex.oct === 0o755 && parsedComplex.bin === 0b10100101, "parseToml parses dec/hex/oct/bin ints");
+check(parsedComplex.flt === -314.15 && parsedComplex.inf_val === Infinity && Number.isNaN(parsedComplex.nan_val), "parseToml parses floats, inf, nan");
+check(parsedComplex.ml_basic === 'line1line2 ""still inside""\n', "parseToml handles multiline basic backslash trim and inner quotes");
+check(parsedComplex.ml_lit === "first\nsecond ''ok''\n", "parseToml normalizes CRLF in multiline literal string");
+check(parsedComplex.arr.length === 3 && parsedComplex.arr[2].k === "v", "parseToml parses multiline arrays and inline tables");
+check(parsedComplex.a.b.c === "dotted", "parseToml parses dotted keys");
+check(parsedComplex["__proto__"] === "safe-proto" && parsedComplex.constructor === "safe-ctor", "parseToml uses null-prototype tables for __proto__/constructor");
+check(parsedComplex.sandbox.network_access === false && parsedComplex.items.length === 2 && parsedComplex.items[1].name === "second", "parseToml parses standard tables and array of tables");
+
+if (hasPython3) {
+  const pyCheckComplex = spawnSync(
+    "python3",
+    ["-c", "import sys, tomllib; d = tomllib.loads(sys.stdin.read()); assert d['ml_lit'] == \"first\\nsecond ''ok''\\n\""],
+    { input: complexToml, encoding: "utf8" },
+  );
+  check(pyCheckComplex.status === 0, "complexToml fixture also parses identically in Python tomllib");
+}
+
+// 2. Invalid TOML must throw TomlError
+const badTomlInputs = [
+  ["unclosed-basic", 'a = "hello\n'],
+  ["unclosed-lit", "a = 'hello\n"],
+  ["unclosed-ml", "a = '''\nhello\n"],
+  ["dup-root-key", 'a = 1\na = 2\n'],
+  ["dup-table", "[t]\na = 1\n[t]\nb = 2\n"],
+  ["dotted-extends-explicit", "[a]\nx = 1\n[other]\n[a.b]\ny = 2\n[a]\nz = 3\n"],
+  ["inline-trailing-comma", "t = { a = 1, }\n"],
+  ["inline-newline", "t = {\n a = 1 }\n"],
+  ["leading-zero-int", "n = 01\n"],
+  ["bad-escape", 's = "\\q"\n'],
+  ["surrogate-escape", 's = "\\uD800"\n'],
+  ["missing-eq", "a 1\n"],
+  ["trailing-garbage", "a = 1 extra\n"],
+  ["bare-ctrl-char", "a = \"ok\x00\"\n"],
+  ["dotted-super-table-redef", "[a.b.c]\nz = 1\n[a]\nb.d = 2\n[a.b]\ne = 3\n"],
+  ["bad-date-month", "d = 2026-99-01\n"],
+  ["bad-date-non-leap", "d = 2026-02-29\n"],
+  ["bad-date-century-non-leap", "d = 1900-02-29\n"],
+  ["bad-date-apr31", "d = 2026-04-31\n"],
+  ["bad-time-hour", "t = 24:00:00\n"],
+  ["bad-time-min", "t = 12:60:00\n"],
+  ["bad-time-sec", "t = 12:00:60\n"],
+  ["bad-tz-offset", "dt = 2026-01-01T00:00:00+24:00\n"],
+];
+for (const [label, text] of badTomlInputs) {
+  let threw = false;
+  try { parseToml(text); } catch (err) { threw = err instanceof TomlError; }
+  check(threw, `parseToml rejects invalid TOML (${label})`);
+}
+check(parseToml("d = 2024-02-29\nd2 = 2000-02-29\n").d === "2024-02-29", "parseToml accepts valid Gregorian leap dates");
+
+// 3. syncCodexConfig differential byte-for-byte parity vs sync-codex-config.py
+const tomlDir = path.join(tmp, "toml-parity");
+fs.mkdirSync(tomlDir, { recursive: true });
+const pyCodexScript = path.join(coreRoot, "common", ".codex", "sync-codex-config.py");
+const sampleAgentsPath = path.join(tomlDir, "AGENTS.md");
+const sampleAgentsBody = "# Project Instructions\n\nLine 1 café\nLine 2\n";
+fs.writeFileSync(sampleAgentsPath, sampleAgentsBody);
+
+const tomlSeedBuf = fs.readFileSync(path.join(coreRoot, "common", ".codex", "config.toml"));
+const tomlCases = [
+  ["fresh-seed", tomlSeedBuf],
+  ["pre-existing-table", Buffer.from('model = "gpt-5"\n\n[sandbox]\nnetwork_access = false\n')],
+  ["foreign-root-key", Buffer.from('model = "gpt-5"\ndeveloper_instructions = "mine"\n')],
+  ["nested-table-same-key", Buffer.from('[custom]\ndeveloper_instructions = "nested"\n')],
+  ["orphan-open", Buffer.from("# >>> agent-kit generated: do not edit — make -C .codex sync-agents\nstuff\n")],
+  ["bom-file", encodeTextMeta('model = "gpt-5"\n', { bom: true })],
+  ["crlf-file", Buffer.from('model = "gpt-5"\r\nextra = 1\r\n')],
+  ["lookalike-multiline", Buffer.from('notes = """\n# >>> agent-kit generated: do not edit — make -C .codex sync-agents\n[fake_table]\n# <<< agent-kit generated\n"""\n')],
+  [
+    "duplicate-markers",
+    Buffer.from(
+      "# >>> agent-kit generated: do not edit — make -C .codex sync-agents\ndeveloper_instructions = '''\na\n'''\n# <<< agent-kit generated\n" +
+        "# >>> agent-kit generated: do not edit — make -C .codex sync-agents\ndeveloper_instructions = '''\nb\n'''\n# <<< agent-kit generated\n",
+    ),
+  ],
+  ["broken-user-toml", Buffer.from('model = "unclosed\n')],
+  ["duplicate-user-key", Buffer.from('model = "a"\nmodel = "b"\n')],
+];
+
+for (const [name, buf] of tomlCases) {
+  const nCfg = path.join(tomlDir, `node-${name}.toml`);
+  const pCfg = path.join(tomlDir, `py-${name}.toml`);
+  fs.writeFileSync(nCfg, buf);
+  fs.writeFileSync(pCfg, buf);
+  const nRes = syncCodexConfig(tomlDir, {
+    configPath: nCfg,
+    agentsPath: sampleAgentsPath,
+    checkTier0TripleQuote: false,
+  });
+  if (hasPython3) {
+    const pRes = spawnSync("python3", [pyCodexScript, pCfg, sampleAgentsPath], { encoding: "utf8" });
+    check(nRes.code === pRes.status, `toml ${name}: exit code Node=${nRes.code} vs Py=${pRes.status}`);
+    check(Buffer.compare(fs.readFileSync(nCfg), fs.readFileSync(pCfg)) === 0, `toml ${name}: output bytes differ from Python`);
+  }
+  if (name === "fresh-seed") {
+    check(Buffer.compare(stripCodexConfigBlock(nCfg), tomlSeedBuf) === 0, "stripCodexConfigBlock round-trips fresh seed byte-identically");
+  }
+  if (name === "broken-user-toml" || name === "duplicate-user-key") {
+    check(!nRes.ok && nRes.code === 1 && Buffer.compare(fs.readFileSync(nCfg), buf) === 0, `toml ${name}: refused and file untouched`);
+  }
+}
+
+// Legacy Make marker AND new Node marker are both recognized by stripCodexConfigBlock and syncCodexConfig
+const nodeMarkerCfg = path.join(tomlDir, "node-marker.toml");
+fs.writeFileSync(
+  nodeMarkerCfg,
+  `${CODEX_BLOCK_OPEN_NODE}\ndeveloper_instructions = '''\nold\n'''\n${CODEX_BLOCK_CLOSE}\nproject_doc_max_bytes = 0\n`,
+);
+check(
+  stripCodexConfigBlock(nodeMarkerCfg).toString("utf8") === "project_doc_max_bytes = 0\n",
+  "stripCodexConfigBlock recognizes Node sync marker",
+);
+const refreshNodeMarker = syncCodexConfig(tomlDir, {
+  configPath: nodeMarkerCfg,
+  agentsPath: sampleAgentsPath,
+  checkTier0TripleQuote: false,
+});
+check(refreshNodeMarker.ok && refreshNodeMarker.written, "syncCodexConfig replaces existing Node-marked block cleanly");
+check(parseToml(fs.readFileSync(nodeMarkerCfg, "utf8")).developer_instructions === sampleAgentsBody, "re-synced config.toml parses back with exact body");
+
+// Symlink + custom file mode preserved on syncCodexConfig
+const realToml = path.join(tomlDir, "real-config.toml");
+const linkToml = path.join(tomlDir, "link-config.toml");
+fs.writeFileSync(realToml, "project_doc_max_bytes = 0\n", { mode: 0o640 });
+if (process.platform !== "win32") fs.chmodSync(realToml, 0o640);
+fs.symlinkSync(realToml, linkToml);
+const symTomlRes = syncCodexConfig(tomlDir, {
+  configPath: linkToml,
+  agentsPath: sampleAgentsPath,
+  checkTier0TripleQuote: false,
+});
+check(symTomlRes.ok && fs.lstatSync(linkToml).isSymbolicLink(), "syncCodexConfig preserves symlink identity");
+if (process.platform !== "win32") {
+  check((fs.statSync(realToml).mode & 0o777) === 0o640, "syncCodexConfig preserves custom 0640 mode");
+}
+
+// 4. Standalone sync.mjs CLI without catalog checkout, Make, Python, or Git on PATH
+const standaloneNode = path.join(tmp, "standalone-node");
+const standaloneMake = path.join(tmp, "standalone-make");
+seedFullInstalledTree(standaloneNode);
+seedFullInstalledTree(standaloneMake);
+for (const d of [standaloneNode, standaloneMake]) {
+  fs.copyFileSync(path.join(coreRoot, "common", ".codex", "config.toml"), path.join(d, ".codex", "config.toml"));
+  fs.copyFileSync(path.join(coreRoot, "common", ".codex", "sync-codex-config.py"), path.join(d, ".codex", "sync-codex-config.py"));
+}
+
+// Run standalone sync.mjs with empty PATH (no make, python3, git) and cwd inside the isolated project
+const nodeOnlyEnv = makeEmptyPathEnv();
+const syncScript = path.join(standaloneNode, ".agent-kit", "sync", "sync.mjs");
+const cliRun1 = spawnSync(process.execPath, [syncScript], {
+  cwd: standaloneNode,
+  env: nodeOnlyEnv,
+  encoding: "utf8",
+});
+check(cliRun1.status === 0 && cliRun1.stdout.includes("parity: OK"), `standalone sync.mjs failed: exit=${cliRun1.status} out=${cliRun1.stdout} err=${cliRun1.stderr}`);
+
+// Edit context and run a second time (still no Make/Python/Git/catalog)
+for (const d of [standaloneNode, standaloneMake]) {
+  fs.appendFileSync(path.join(d, ".agent-kit-local", "context", "architecture.md"), "\nStandalone edit: café\n");
+}
+const cliRun2 = spawnSync(process.execPath, [syncScript, "sync-agents"], {
+  cwd: standaloneNode,
+  env: nodeOnlyEnv,
+  encoding: "utf8",
+});
+check(cliRun2.status === 0, `standalone sync.mjs second run failed: ${cliRun2.stderr}`);
+
+// Compare ALL 8 generated surfaces byte-for-byte against `make -C .codex sync-agents`
+if (hasMake && hasPython3) {
+  const mkSync = spawnSync("make", ["-C", path.join(standaloneMake, ".codex"), "sync-agents"], { encoding: "utf8" });
+  check(mkSync.status === 0, `Make sync-agents exited ${mkSync.status}: ${mkSync.stderr}`);
+  const surfaces = [
+    ".codex/AGENTS.md",
+    ".codex/config.toml",
+    ".codex/agents/code-reviewer.md",
+    ".cursor/rules/agent-kit.mdc",
+    ".github/copilot-instructions.md",
+    ...fs.readdirSync(path.join(standaloneMake, ".agents", "rules")).sort().map((f) => `.agents/rules/${f}`),
+    ...fs.readdirSync(path.join(standaloneMake, ".agents", "agents")).sort().map((f) => `.agents/agents/${f}`),
+  ];
+  for (const rel of surfaces) {
+    check(
+      Buffer.compare(
+        fs.readFileSync(path.join(standaloneMake, ...rel.split("/"))),
+        fs.readFileSync(path.join(standaloneNode, ...rel.split("/"))),
+      ) === 0,
+      `standalone sync.mjs parity vs Make failed on ${rel}`,
+    );
+  }
+}
+
+// Triple-quote in Tier-0 doc fails sync.mjs, names the offending doc, and leaves config.toml intact
+const prevStandaloneToml = fs.readFileSync(path.join(standaloneNode, ".codex", "config.toml"));
+fs.appendFileSync(path.join(standaloneNode, ".agent-kit-local", "context", "architecture.md"), "\nSample: '''\n");
+const cliTriple = spawnSync(process.execPath, [syncScript, "sync-generate"], {
+  cwd: standaloneNode,
+  env: nodeOnlyEnv,
+  encoding: "utf8",
+});
+check(
+  cliTriple.status === 1 && cliTriple.stderr.includes("architecture.md contains '''"),
+  `sync.mjs triple-quote rejection failed: exit=${cliTriple.status} err=${cliTriple.stderr}`,
+);
+check(
+  Buffer.compare(prevStandaloneToml, fs.readFileSync(path.join(standaloneNode, ".codex", "config.toml"))) === 0,
+  "failed sync.mjs triple-quote check leaves existing config.toml intact",
+);
+
+// CLI --help, --root, validate-skills, empty --root, and unknown command exit codes
+const cliHelp = spawnSync(process.execPath, [syncScript, "--help"], { encoding: "utf8" });
+check(cliHelp.status === 0 && cliHelp.stdout.includes("sync-agents"), "sync.mjs --help exits 0");
+const cliValRoot = spawnSync(process.execPath, [syncScript, "validate-skills", "--root", standaloneNode], {
+  cwd: tmp,
+  env: nodeOnlyEnv,
+  encoding: "utf8",
+});
+check(cliValRoot.status === 0 && cliValRoot.stdout.includes("parity: OK"), "sync.mjs validate-skills --root exits 0 from another cwd");
+const cliEmptyRoot = spawnSync(process.execPath, [syncScript, "--root", ""], { encoding: "utf8" });
+check(cliEmptyRoot.status === EXIT_USAGE, "sync.mjs --root '' exits 2");
+const cliBadCmd = spawnSync(process.execPath, [syncScript, "nope"], { encoding: "utf8" });
+check(cliBadCmd.status === EXIT_USAGE, "sync.mjs unknown command exits 2");
+check(stripCodexConfigBlock(tomlDir).length === 0, "stripCodexConfigBlock returns empty buffer on a directory path");
+
+if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
+  const roTomlDir = path.join(tmp, "ro-toml-dir");
+  fs.mkdirSync(roTomlDir);
+  const roToml = path.join(roTomlDir, "config.toml");
+  fs.writeFileSync(roToml, "project_doc_max_bytes = 0\n");
+  fs.chmodSync(roTomlDir, 0o555);
+  let tomlWriteFailed = false;
+  try {
+    syncCodexConfig(tomlDir, { configPath: roToml, agentsPath: sampleAgentsPath, checkTier0TripleQuote: false });
+  } catch {
+    tomlWriteFailed = true;
+  } finally {
+    fs.chmodSync(roTomlDir, 0o755);
+  }
+  check(tomlWriteFailed && fs.readFileSync(roToml, "utf8") === "project_doc_max_bytes = 0\n", "failed syncCodexConfig atomic write leaves original config.toml intact");
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
