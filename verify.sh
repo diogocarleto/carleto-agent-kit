@@ -1280,6 +1280,18 @@ approve_gate() {
   note "✓" "approve.mjs approves an all-granted chain and prompts on everything else, always with an explicit decision"
 }
 
+# ── Node sync / install runtime gate ─────────────────────────────────────────────────────────
+# Hermetic checks for common/.agent-kit/sync/ (prerequisites, arg-safe git, symlink-safe atomic writes,
+# and as later slices land: generators, JSON/TOML mergers and standalone project sync).
+sync_gate() {
+  local before=$fail
+  command -v node >/dev/null 2>&1 || { note "-" "sync: node not installed — skipped"; return 0; }
+  node "$SRC/tests/sync.test.mjs" >"$OUT/sync-test.log" 2>&1 \
+    || bad "sync: test failed — $(tr '\n' ' ' <"$OUT/sync-test.log")"
+  [ "$fail" -eq "$before" ] || return 0
+  note "✓" "sync runtime passes prerequisite, git and atomic-write checks"
+}
+
 # ── every script a skill runs is granted in all five seeds ─────────────────────────────────
 # A skill that runs `node .agent-kit/<dir>/<x>.mjs` prompts on every call in a project whose seeds lack the
 # grant, and the five permission files are one policy in five syntaxes, so one missed seed is a harness that
@@ -2922,6 +2934,7 @@ root_stays_uninstalled
 plan_lint_gate
 session_port_gate
 approve_gate
+sync_gate
 skill_scripts_are_granted
 
 # ── the overlay's own checks ─────────────────────────────────────────────────────────────────
