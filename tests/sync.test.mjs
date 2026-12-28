@@ -41,6 +41,11 @@ import {
   syncMainContext,
   validateSkills,
 } from "../common/.agent-kit/sync/generate.mjs";
+import {
+  mergeClaudeMdExcludes,
+  mergeJsonFile,
+  stripClaudeMdExcludes,
+} from "../common/.agent-kit/sync/json-merge.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const coreRoot = path.join(here, "..");
@@ -727,6 +732,338 @@ fs.writeFileSync(path.join(valDir, ".codex", "skills", "codex-only-addon", "SKIL
 fs.writeFileSync(path.join(valDir, ".codex", "skills", "codex-only-addon", ".synced-from"), "skill: codex-only-addon\n");
 const valCodexOnly = validateSkills(valDir);
 check(!valCodexOnly.ok && valCodexOnly.missing.some((m) => m.skill === "codex-only-addon" && m.side === "claude"), "Codex-stamped add-on missing Claude mirror fails validateSkills");
+
+// ---- T4.1 & T4.3 (Slice 4 Phase 1): JSON seed handling parity vs core/install.sh Python helpers ----
+
+const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
+const installShText = fs.readFileSync(path.join(coreRoot, "install.sh"), "utf8");
+function extractPyHelper(funcName) {
+  const start = installShText.indexOf(`${funcName}()`);
+  const heredocStart = installShText.indexOf("<<'PY'\n", start) + 7;
+  const heredocEnd = installShText.indexOf("\nPY\n", heredocStart);
+  return installShText.slice(heredocStart, heredocEnd);
+}
+const pyClaudeScript = path.join(tmp, "claude_settings_py.py");
+const pyJsonScript = path.join(tmp, "json_merge_py.py");
+fs.writeFileSync(pyClaudeScript, extractPyHelper("claude_settings_py"));
+fs.writeFileSync(pyJsonScript, extractPyHelper("json_merge_py"));
+
+const jsonDir = path.join(tmp, "json-parity");
+fs.mkdirSync(jsonDir, { recursive: true });
+const claudeSeed = path.join(coreRoot, "common", ".claude", "settings.json");
+const hooksSeed = path.join(coreRoot, "common", ".agents", "hooks.json");
+const hooksGroup = JSON.parse(fs.readFileSync(hooksSeed, "utf8"))["agent-kit-permissions"];
+const curGlobs = ["**/my-app/CLAUDE.md", "**/my-app/AGENTS.md", "**/my-app/.claude/rules/**"];
+
+// Helper to compare Node vs Python on identical starting bytes
+function compareClaudeCase(name, initialBuf, { mode = "merge", seedPath = "", globs = curGlobs } = {}) {
+  const nFile = path.join(jsonDir, `node-cl-${name}.json`);
+  const pFile = path.join(jsonDir, `py-cl-${name}.json`);
+  fs.writeFileSync(nFile, initialBuf);
+  fs.writeFileSync(pFile, initialBuf);
+  const nRes = mergeClaudeMdExcludes(nFile, { mode, seedPath, globs });
+  if (hasPython3) {
+    const pRes = spawnSync("python3", [pyClaudeScript, mode, pFile, seedPath, ...globs], { encoding: "utf8" });
+    check(nRes.code === pRes.status, `claude ${name}: exit code Node=${nRes.code} vs Py=${pRes.status}`);
+    check(nRes.replaced === pRes.stdout, `claude ${name}: replaced Node=${JSON.stringify(nRes.replaced)} vs Py=${JSON.stringify(pRes.stdout)}`);
+    check(Buffer.compare(fs.readFileSync(nFile), fs.readFileSync(pFile)) === 0, `claude ${name}: output bytes differ from Python`);
+  }
+  return { nRes, nFile };
+}
+
+// 1. Fresh seed merge -> strip round-trips byte-identical back to seed
+const freshSeedBuf = fs.readFileSync(claudeSeed);
+const cFresh = compareClaudeCase("fresh-seed", freshSeedBuf);
+check(cFresh.nRes.code === 0, "claude fresh seed merges claudeMdExcludes");
+check(Buffer.compare(stripClaudeMdExcludes(cFresh.nFile), freshSeedBuf) === 0, "stripClaudeMdExcludes round-trips back to pristine seed bytes");
+// Repeat merge is a no-op (code 3)
+const cNoop = compareClaudeCase("noop", fs.readFileSync(cFresh.nFile));
+check(cNoop.nRes.code === 3, "claude repeat merge returns code 3 (unchanged)");
+
+// 2. Replace stale folder-name set in place while preserving user's own entries, BOM, CRLF & custom indent
+const staleBuf = encodeTextMeta(
+  '{\r\n    "permissions": {"allow": ["Bash(ls:*)"]},\r\n    "claudeMdExcludes": [\r\n      "**/old-name/CLAUDE.md",\r\n      "**/custom/keep.md",\r\n      "**/old-name/AGENTS.md",\r\n      "**/old-name/.claude/rules/**"\r\n    ]\r\n}\r\n',
+  { bom: true },
+);
+const cStale = compareClaudeCase("stale-bom-crlf", staleBuf);
+check(cStale.nRes.code === 0 && cStale.nRes.replaced === "the set for 'old-name'", "claude replaces stale folder set and reports it");
+check(fs.readFileSync(cStale.nFile).subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), "claude merge preserves UTF-8 BOM");
+check(fs.readFileSync(cStale.nFile, "utf8").includes("\r\n"), "claude merge preserves CRLF");
+
+// 3. Single-line array, empty array, duplicate claudeMdExcludes key (last member wins), seed refresh carrying user entries
+compareClaudeCase("inline-arr", Buffer.from('{"a": 1, "claudeMdExcludes": ["**/x/foo.md"]}\n'));
+compareClaudeCase("empty-arr", Buffer.from('{"a": 1, "claudeMdExcludes": []}\n'));
+compareClaudeCase("dup-key", Buffer.from('{"claudeMdExcludes": ["**/first/CLAUDE.md"], "claudeMdExcludes": ["**/keep/me.md"]}\n'));
+const refreshFromBuf = Buffer.from('{"permissions": {"allow": []}, "claudeMdExcludes": ["**/custom/x.md"]}\n');
+const cRefresh = compareClaudeCase("refresh", refreshFromBuf, { seedPath: claudeSeed });
+check(cRefresh.nRes.code === 0 && fs.readFileSync(cRefresh.nFile, "utf8").includes("**/custom/x.md"), "claude seed refresh carries user excludes over");
+
+// 4. Probe mode writes nothing; JSONC/commented/NaN/non-array-of-strings return exact error codes and leave bytes intact
+const probeBuf = Buffer.from('{"permissions": {}}\n');
+const cProbe = compareClaudeCase("probe", probeBuf, { mode: "probe" });
+check(cProbe.nRes.code === 0 && Buffer.compare(fs.readFileSync(cProbe.nFile), probeBuf) === 0, "claude probe returns 0 and writes nothing");
+const cJsonc = compareClaudeCase("jsonc", Buffer.from('{\n  // comment\n  "a": 1\n}\n'));
+check(cJsonc.nRes.code === 4, "claude rejects JSONC with code 4");
+const cNan = compareClaudeCase("nan", Buffer.from('{"a": NaN}\n'));
+check(cNan.nRes.code === 4, "claude rejects NaN with code 4");
+const cBadType = compareClaudeCase("bad-type", Buffer.from('{"claudeMdExcludes": "not-array"}\n'));
+check(cBadType.nRes.code === 8, "claude rejects non-array claudeMdExcludes with code 8");
+check(Buffer.compare(stripClaudeMdExcludes(cJsonc.nFile), fs.readFileSync(cJsonc.nFile)) === 0, "strip returns invalid JSON bytes unchanged");
+
+// 5. Generic json_merge_py parity: VS Code keys, Antigravity skills.json add-item, hooks.json regen-key
+function compareJsonCase(name, initialBuf, { mode = "merge", op, args }) {
+  const nFile = path.join(jsonDir, `node-jm-${name}.json`);
+  const pFile = path.join(jsonDir, `py-jm-${name}.json`);
+  fs.writeFileSync(nFile, initialBuf);
+  fs.writeFileSync(pFile, initialBuf);
+  const nRes = mergeJsonFile(nFile, { mode, op, args });
+  if (hasPython3) {
+    const cliArgs = args.map((a) => (typeof a === "string" ? a : JSON.stringify(a)));
+    const pRes = spawnSync("python3", [pyJsonScript, pFile, mode, op, ...cliArgs], { encoding: "utf8" });
+    const pLines = pRes.stdout ? pRes.stdout.replace(/\n$/, "").split("\n") : [];
+    check(nRes.code === pRes.status, `json-merge ${name}: exit code Node=${nRes.code} vs Py=${pRes.status}`);
+    check(JSON.stringify(nRes.lines) === JSON.stringify(pLines), `json-merge ${name}: lines Node=${JSON.stringify(nRes.lines)} vs Py=${JSON.stringify(pLines)}`);
+    check(Buffer.compare(fs.readFileSync(nFile), fs.readFileSync(pFile)) === 0, `json-merge ${name}: output bytes differ from Python`);
+  }
+  return { nRes, nFile };
+}
+
+// VS Code keys: missing both, explicit true on one + missing other, nested key doesn't count, empty {}, JSONC refused, BOM+CRLF
+compareJsonCase("vscode-both", Buffer.from('{\n  "editor.tabSize": 2\n}\n'), {
+  op: "keys",
+  args: ["chat.useClaudeMdFile", "chat.useAgentsMdFile"],
+});
+const vExplicit = compareJsonCase("vscode-explicit-true", Buffer.from('{\n  "chat.useClaudeMdFile": true\n}\n'), {
+  op: "keys",
+  args: ["chat.useClaudeMdFile", "chat.useAgentsMdFile"],
+});
+check(
+  vExplicit.nRes.code === 0 &&
+    vExplicit.nRes.lines[0] === "kept chat.useClaudeMdFile true" &&
+    vExplicit.nRes.lines[1] === "merged chat.useAgentsMdFile",
+  "VS Code merge keeps explicit true and adds only missing key",
+);
+compareJsonCase("vscode-nested", Buffer.from('{\n  "[python]": {\n    "chat.useClaudeMdFile": true\n  }\n}\n'), {
+  op: "keys",
+  args: ["chat.useClaudeMdFile", "chat.useAgentsMdFile"],
+});
+compareJsonCase("vscode-empty", Buffer.from("{}\n"), {
+  op: "keys",
+  args: ["chat.useClaudeMdFile", "chat.useAgentsMdFile"],
+});
+const vBomCrlf = compareJsonCase(
+  "vscode-bom-crlf",
+  encodeTextMeta('{\r\n    "editor.formatOnSave": true\r\n}\r\n', { bom: true }),
+  { op: "keys", args: ["chat.useClaudeMdFile", "chat.useAgentsMdFile"] },
+);
+check(fs.readFileSync(vBomCrlf.nFile).subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), "VS Code merge preserves BOM");
+const vJsonc = compareJsonCase("vscode-jsonc", Buffer.from('{\n  // user comment\n  "a": 1\n}\n'), {
+  op: "keys",
+  args: ["chat.useClaudeMdFile"],
+});
+check(vJsonc.nRes.code === 4, "VS Code merge refuses JSONC with code 4");
+
+// Antigravity skills.json add-item: missing entries, empty entries, multiline entries, inline entries, normalized ./path/ already present
+const skillEntry = { path: ".claude/skills" };
+compareJsonCase("skills-missing", Buffer.from('{"version": 1}\n'), { op: "add-item", args: ["entries", skillEntry] });
+compareJsonCase("skills-empty", Buffer.from('{\n  "entries": []\n}\n'), { op: "add-item", args: ["entries", skillEntry] });
+compareJsonCase("skills-multiline", Buffer.from('{\n  "entries": [\n    {"path": ".my/skills"}\n  ]\n}\n'), {
+  op: "add-item",
+  args: ["entries", skillEntry],
+});
+compareJsonCase("skills-inline", Buffer.from('{"entries": [{"path": ".my/skills"}]}\n'), {
+  op: "add-item",
+  args: ["entries", skillEntry],
+});
+const sNorm = compareJsonCase("skills-norm-present", Buffer.from('{"entries": [{"path": "./.claude/skills/"}]}\n'), {
+  op: "add-item",
+  args: ["entries", skillEntry],
+});
+check(sNorm.nRes.code === 3, "skills.json treats ./.claude/skills/ as already present (code 3)");
+const sBadEntries = compareJsonCase("skills-bad-type", Buffer.from('{"entries": "not-a-list"}\n'), {
+  op: "add-item",
+  args: ["entries", skillEntry],
+});
+check(sBadEntries.nRes.code === 4, "skills.json rejects non-array entries with code 4");
+
+// Antigravity hooks.json regen-key: missing group, edited group preserving enabled:false, minified equal kept (code 3), unknown user groups untouched
+compareJsonCase("hooks-missing", Buffer.from('{\n  "user-group": {"enabled": true}\n}\n'), {
+  op: "regen-key",
+  args: ["agent-kit-permissions", hooksGroup],
+});
+const hDisabled = compareJsonCase(
+  "hooks-disabled",
+  Buffer.from('{\n  "user-group": {"enabled": true},\n  "agent-kit-permissions": {"enabled": false, "hooks": []}\n}\n'),
+  { op: "regen-key", args: ["agent-kit-permissions", hooksGroup] },
+);
+check(
+  hDisabled.nRes.code === 0 &&
+    JSON.parse(fs.readFileSync(hDisabled.nFile, "utf8"))["agent-kit-permissions"].enabled === false &&
+    JSON.parse(fs.readFileSync(hDisabled.nFile, "utf8"))["user-group"].enabled === true,
+  "hooks.json regen-key preserves enabled:false and unrelated user groups",
+);
+const hMinified = compareJsonCase(
+  "hooks-minified-eq",
+  Buffer.from(JSON.stringify({ "agent-kit-permissions": hooksGroup }) + "\n"),
+  { op: "regen-key", args: ["agent-kit-permissions", hooksGroup] },
+);
+check(hMinified.nRes.code === 3, "hooks.json regen-key keeps semantically equal minified group (code 3)");
+
+// Symlink + custom file mode preserved on mergeJsonFile and mergeClaudeMdExcludes
+const symJsonDir = path.join(tmp, "sym-json");
+fs.mkdirSync(symJsonDir);
+const realSettings = path.join(symJsonDir, "real-settings.json");
+const linkSettings = path.join(symJsonDir, "link-settings.json");
+fs.writeFileSync(realSettings, '{\n  "a": 1\n}\n', { mode: 0o640 });
+if (process.platform !== "win32") fs.chmodSync(realSettings, 0o640);
+fs.symlinkSync(realSettings, linkSettings);
+const symRes = mergeJsonFile(linkSettings, { op: "keys", args: ["chat.useClaudeMdFile"] });
+check(symRes.code === 0 && fs.lstatSync(linkSettings).isSymbolicLink(), "mergeJsonFile preserves symlink identity");
+if (process.platform !== "win32") {
+  check((fs.statSync(realSettings).mode & 0o777) === 0o640, "mergeJsonFile preserves custom 0640 mode");
+}
+const realClaude = path.join(symJsonDir, "real-claude.json");
+const linkClaude = path.join(symJsonDir, "link-claude.json");
+fs.writeFileSync(realClaude, '{\n  "permissions": {}\n}\n', { mode: 0o640 });
+if (process.platform !== "win32") fs.chmodSync(realClaude, 0o640);
+fs.symlinkSync(realClaude, linkClaude);
+const symClRes = mergeClaudeMdExcludes(linkClaude, { globs: curGlobs });
+check(symClRes.code === 0 && fs.lstatSync(linkClaude).isSymbolicLink(), "mergeClaudeMdExcludes preserves symlink identity");
+if (process.platform !== "win32") {
+  check((fs.statSync(realClaude).mode & 0o777) === 0o640, "mergeClaudeMdExcludes preserves custom 0640 mode");
+}
+
+// Regression cases: same-length string replacement, numeric/boolean regen diffs, invalid UTF-8, missing files,
+// __proto__ preservation, multiple/non-stale sets, globs:[], bad seed, first/sole strip, probe, non-object roots,
+// Unicode survival, duplicate keys, extra skill fields, and read-only write failure (code 6).
+const sameLenBuf = Buffer.from(
+  '{\n  "claudeMdExcludes": ["**/oldapp/CLAUDE.md", "**/oldapp/AGENTS.md", "**/oldapp/.claude/rules/**"]\n}\n',
+);
+const cSameLen = compareClaudeCase("same-len-replace", sameLenBuf, {
+  globs: ["**/newapp/CLAUDE.md", "**/newapp/AGENTS.md", "**/newapp/.claude/rules/**"],
+});
+check(cSameLen.nRes.code === 0 && cSameLen.nRes.replaced === "the set for 'oldapp'", "same-length stale folder replacement succeeds without stack overflow");
+
+// Numeric & same-length string change in regen-key must trigger rewrite (code 0), never false code 3
+const hooksNumDiff = { ...hooksGroup, timeout: 10 };
+const hNum = compareJsonCase(
+  "hooks-num-diff",
+  Buffer.from(JSON.stringify({ "agent-kit-permissions": { ...hooksGroup, timeout: 5 } }, null, 2) + "\n"),
+  { op: "regen-key", args: ["agent-kit-permissions", hooksNumDiff] },
+);
+check(hNum.nRes.code === 0 && JSON.parse(fs.readFileSync(hNum.nFile, "utf8"))["agent-kit-permissions"].timeout === 10, "regen-key detects numeric value change");
+const hStrSameLen = compareJsonCase(
+  "hooks-str-samelen",
+  Buffer.from('{\n  "agent-kit-permissions": {"cmd": "aaaa"}\n}\n'),
+  { op: "regen-key", args: ["agent-kit-permissions", { cmd: "bbbb" }] },
+);
+check(hStrSameLen.nRes.code === 0 && JSON.parse(fs.readFileSync(hStrSameLen.nFile, "utf8"))["agent-kit-permissions"].cmd === "bbbb", "regen-key detects same-length string change");
+
+// Invalid UTF-8 bytes must fail with code 4 (never silently replaced with U+FFFD) and strip returns raw bytes
+const badUtf8 = Buffer.concat([Buffer.from('{"a": "'), Buffer.from([0xe9]), Buffer.from('"}\n')]);
+const cBadUtf8 = compareClaudeCase("bad-utf8", badUtf8);
+check(cBadUtf8.nRes.code === 4 && Buffer.compare(fs.readFileSync(cBadUtf8.nFile), badUtf8) === 0, "claude rejects invalid UTF-8 bytes without corruption");
+check(Buffer.compare(stripClaudeMdExcludes(cBadUtf8.nFile), badUtf8) === 0, "strip returns invalid UTF-8 bytes verbatim");
+const jBadUtf8 = compareJsonCase("bad-utf8", badUtf8, { op: "keys", args: ["chat.useClaudeMdFile"] });
+check(jBadUtf8.nRes.code === 4 && Buffer.compare(fs.readFileSync(jBadUtf8.nFile), badUtf8) === 0, "mergeJsonFile rejects invalid UTF-8 bytes without corruption");
+
+// Missing file -> code 4 on mergers, empty buffer on strip
+const missingJson = path.join(jsonDir, "does-not-exist.json");
+check(mergeClaudeMdExcludes(missingJson, { globs: curGlobs }).code === 4, "mergeClaudeMdExcludes returns code 4 on missing file");
+check(mergeJsonFile(missingJson, { op: "keys", args: ["a"] }).code === 4, "mergeJsonFile returns code 4 on missing file");
+check(stripClaudeMdExcludes(missingJson).length === 0, "stripClaudeMdExcludes returns empty buffer on missing file");
+
+// __proto__ member survives self-check and output; multiple stale sets + preserved non-stale sets + Unicode
+compareClaudeCase("proto-key", Buffer.from('{\n  "__proto__": {"keep": 1},\n  "permissions": {}\n}\n'));
+const multiStale = Buffer.from(
+  '{\n  "claudeMdExcludes": [\n' +
+    '    "**/café/CLAUDE.md", "**/café/AGENTS.md", "**/café/.claude/rules/**",\n' +
+    '    "**/beta/CLAUDE.md", "**/beta/AGENTS.md", "**/beta/.claude/rules/**",\n' +
+    '    "**/.claude/CLAUDE.md", "**/.claude/AGENTS.md", "**/.claude/.claude/rules/**",\n' +
+    '    "**/proj (1)/CLAUDE.md", "**/proj (1)/AGENTS.md", "**/proj (1)/.claude/rules/**",\n' +
+    '    "**/partial/CLAUDE.md",\n' +
+    '    "**/apps/web/CLAUDE.md"\n' +
+    "  ]\n}\n",
+);
+const cMulti = compareClaudeCase("multi-stale-unicode", multiStale);
+check(
+  cMulti.nRes.code === 0 && cMulti.nRes.replaced === "the sets for 'beta', 'café'",
+  `claude replaces multiple stale sets including Unicode: ${cMulti.nRes.replaced}`,
+);
+const multiText = fs.readFileSync(cMulti.nFile, "utf8");
+check(
+  multiText.includes("**/.claude/CLAUDE.md") &&
+    multiText.includes("**/proj (1)/CLAUDE.md") &&
+    multiText.includes("**/partial/CLAUDE.md") &&
+    multiText.includes("**/apps/web/CLAUDE.md"),
+  "claude preserves .claude, metacharacter, partial and multi-segment sets",
+);
+
+// globs:[] with and without seedPath; bad seed (code 7); non-string array element (code 8); first/sole member strip
+const cNoGlobsNoSeed = compareClaudeCase("no-globs", Buffer.from('{"permissions": {}}\n'), { globs: [] });
+check(cNoGlobsNoSeed.nRes.code === 3, "claude globs:[] without seed returns code 3");
+const cNoGlobsRefresh = compareClaudeCase("no-globs-refresh", Buffer.from('{"permissions": {}, "claudeMdExcludes": ["**/x/a.md"]}\n'), {
+  globs: [],
+  seedPath: claudeSeed,
+});
+check(cNoGlobsRefresh.nRes.code === 0 && fs.readFileSync(cNoGlobsRefresh.nFile, "utf8").includes("**/x/a.md"), "claude globs:[] with seed carries key into refreshed seed");
+const badSeedFile = path.join(jsonDir, "bad-seed.json");
+fs.writeFileSync(badSeedFile, '{"claudeMdExcludes": []}\n');
+check(mergeClaudeMdExcludes(cNoGlobsNoSeed.nFile, { seedPath: badSeedFile, globs: curGlobs }).code === 7, "claude bad seed holding key returns code 7");
+check(compareClaudeCase("non-str-elem", Buffer.from('{"claudeMdExcludes": ["ok", 42]}\n')).nRes.code === 8, "claude non-string element returns code 8");
+
+const firstMemFile = path.join(jsonDir, "strip-first.json");
+fs.writeFileSync(firstMemFile, '{\n  "claudeMdExcludes": ["**/a/CLAUDE.md"],\n  "permissions": {}\n}\n');
+check(JSON.parse(stripClaudeMdExcludes(firstMemFile).toString("utf8")).claudeMdExcludes === undefined, "strip removes first member cleanly");
+const soleMemFile = path.join(jsonDir, "strip-sole.json");
+fs.writeFileSync(soleMemFile, '{\n  "claudeMdExcludes": ["**/a/CLAUDE.md"]\n}\n');
+check(Object.keys(JSON.parse(stripClaudeMdExcludes(soleMemFile).toString("utf8"))).length === 0, "strip removes sole member cleanly");
+
+// mergeJsonFile: Unicode value, probe mode, non-object roots, extra fields on matching skill entry, duplicate keys, missing args
+const vUni = compareJsonCase("vscode-unicode", Buffer.from('{\n  "label": "Café Noir"\n}\n'), {
+  op: "keys",
+  args: ["chat.useClaudeMdFile"],
+});
+check(fs.readFileSync(vUni.nFile, "utf8").includes("Café Noir"), "mergeJsonFile preserves non-ASCII Unicode bytes");
+const vProbe = compareJsonCase("vscode-probe", Buffer.from('{"a": 1}\n'), {
+  mode: "probe",
+  op: "keys",
+  args: ["chat.useClaudeMdFile"],
+});
+check(vProbe.nRes.code === 0 && fs.readFileSync(vProbe.nFile, "utf8") === '{"a": 1}\n', "mergeJsonFile probe returns 0 without writing");
+for (const [label, body] of [["arr-root", "[]\n"], ["null-root", "null\n"], ["num-root", "123\n"]]) {
+  check(compareJsonCase(label, Buffer.from(body), { op: "keys", args: ["a"] }).nRes.code === 4, `mergeJsonFile rejects ${label} with code 4`);
+}
+check(
+  compareJsonCase("skills-extra-fields", Buffer.from('{"entries": [{"path": ".claude/skills", "enabled": false}]}\n'), {
+    op: "add-item",
+    args: ["entries", skillEntry],
+  }).nRes.code === 3,
+  "skills.json keeps existing entry with same path and extra fields (code 3)",
+);
+compareJsonCase("dup-entries", Buffer.from('{"entries": [{"path": ".claude/skills"}], "entries": [{"path": ".other"}]}\n'), {
+  op: "add-item",
+  args: ["entries", skillEntry],
+});
+check(mergeJsonFile(vProbe.nFile, { op: "add-item", args: ["entries"] }).code === 4, "mergeJsonFile add-item rejects missing arg with code 4");
+check(mergeJsonFile(vProbe.nFile, { op: "regen-key", args: ["k", undefined] }).code === 4, "mergeJsonFile regen-key rejects undefined value with code 4");
+
+// Failed write (read-only parent dir on non-root POSIX) returns code 6 and leaves original file untouched
+if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
+  const roDir = path.join(tmp, "ro-json-dir");
+  fs.mkdirSync(roDir);
+  const roFile = path.join(roDir, "settings.json");
+  const roInit = '{\n  "a": 1\n}\n';
+  fs.writeFileSync(roFile, roInit);
+  fs.chmodSync(roDir, 0o555);
+  try {
+    check(mergeJsonFile(roFile, { op: "keys", args: ["chat.useClaudeMdFile"] }).code === 6, "mergeJsonFile returns code 6 when atomic write fails");
+    check(mergeClaudeMdExcludes(roFile, { globs: curGlobs }).code === 6, "mergeClaudeMdExcludes returns code 6 when atomic write fails");
+    check(fs.readFileSync(roFile, "utf8") === roInit, "failed JSON writes leave original file intact");
+  } finally {
+    fs.chmodSync(roDir, 0o755);
+  }
+}
 
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failures) {
