@@ -55,7 +55,7 @@ Absent that, classify per `agent-dispatch.md` Step 1 and dispatch in-harness (Cl
    for a local peer:
 
    ```bash
-   codex exec -m <model> -c model_reasoning_effort=<low|medium|high|xhigh> -s workspace-write \
+   codex exec -m <model> --effort <low|medium|high|xhigh> -s workspace-write \
      -o <out.txt> \
      "You are a dispatched peer, not the orchestrator. Read <REPO_ROOT>/.codex/AGENTS.md and follow its routing for this task. Then: <task>. Files in scope: <disjoint set>. Leave every change uncommitted in the working tree and finish by listing the files you changed." < /dev/null
    ```
@@ -103,7 +103,7 @@ Absent that, classify per `agent-dispatch.md` Step 1 and dispatch in-harness (Cl
 **`-m` comes from `agent-dispatch.md` → Step 2** (the single tier→model map; not repeated here).
 **Effort comes from the plan** — the phase's `Effort:`, falling back to its slice's; `medium` for ad-hoc
 work. Passing it is mandatory: OpenAI's own default is `medium`, but omitting
-`-c model_reasoning_effort=` inherits whatever `~/.codex/config.toml` sets instead — which may be set
+`--effort` inherits whatever `~/.codex/config.toml` sets instead — which may be set
 higher. Always pass it explicitly.
 
 > **Freshness fallback.** A rejected `-m` fails loud (HTTP 400) — a round-trip, not a wasted dispatch. Drop

@@ -55,8 +55,7 @@ Default to the cheapest tier that fits. The skill (`/backend`, `/frontend`, etc.
 
 Tier picks *who*; **effort picks how hard they think**. The two are independent axes, so effort is not in
 the table above — it is stamped per phase in the feature plan (`Effort:`, falling back to its slice's).
-Apply it as `-c model_reasoning_effort=` on a Codex peer, `--effort` on a Claude peer, `effort:` on a
-Workflow agent or an `Agent` call — an `Agent` call without it inherits the session's.
+Apply it as `--effort` on a Codex or Claude peer, `effort:` on a Workflow agent or an `Agent` call — an `Agent` call without it inherits the session's.
 
 ⚠ **Never omit it on a Codex dispatch.** OpenAI's own default is `medium`, but `~/.codex/config.toml` can
 (and often does) override it higher — omitting the flag silently inherits whatever that local config
