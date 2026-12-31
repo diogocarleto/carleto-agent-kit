@@ -251,10 +251,17 @@ export function parseInstallArgs(argv, { srcDir, cwd = process.cwd() }) {
 
 // ---- provenance (.synced-from), skip guard & seed baseline resolution ----
 
+// The newest release: CHANGELOG.md's top version heading, the only place it is written. "" when there is none.
+export function readRelease(srcDir) {
+  const file = path.join(srcDir, "CHANGELOG.md");
+  if (!isRegularFile(file)) return "";
+  return /^## (\d+\.\d+\.\d+)\b/m.exec(fs.readFileSync(file, "utf8"))?.[1] ?? "";
+}
+
 export function readSyncedFrom(targetDir) {
   const stampPath = path.join(targetDir, ".synced-from");
   if (!isRegularFile(stampPath)) {
-    return { exists: false, stack: "", version: "", source: "", stackSource: "", stackVersion: "" };
+    return { exists: false, stack: "", release: "", version: "", source: "", stackSource: "", stackVersion: "" };
   }
   const lines = fs.readFileSync(stampPath, "utf8").split(/\r?\n/);
   const get = (key) => {
@@ -268,6 +275,7 @@ export function readSyncedFrom(targetDir) {
   return {
     exists: true,
     stack: get("stack"),
+    release: get("release"),
     version: get("version"),
     source: get("source"),
     stackSource: get("stack_source"),
@@ -1341,13 +1349,18 @@ export function applyInstall(
     );
 
     // 6. Provenance stamp (.synced-from)
+    const release = readRelease(srcDir);
     const stampContent =
       `stack: ${req.stack}\n` +
+      (release ? `release: ${release}\n` : "") +
       `version: ${state.kitVersion}\n` +
       `source: ${srcDir}\n` +
       `installed: ${formatUtcTimestamp(now())}\n` +
       `stack_source: ${state.stackSource}\n` +
       `stack_version: ${state.stackVersion}\n`;
+    if (release && release !== state.prev.release) {
+      note(`kit release ${state.prev.release ? `${state.prev.release} → ` : ""}${release} — what changed: ${path.join(srcDir, "CHANGELOG.md")}`);
+    }
     const stampPath = path.join(req.target, ".synced-from");
     if (req.check) {
       note(`[check] write "${stampPath}"`);

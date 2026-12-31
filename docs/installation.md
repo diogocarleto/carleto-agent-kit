@@ -68,7 +68,7 @@ Preview with `--check` before using `--reset-defaults`, which also replaces edit
 | Seeds: `.agent-kit-local/modules/<name>/…`, for each name the stack declares | as above, file by file | **replaced**; a file you added there is kept |
 | `.claude/settings.local.json` | kept | **deleted** |
 | `.agent-kit-local/planning/` · `structure.yml` · `modules/INDEX.md` · `sessions/` · module dirs the stack does not declare · `.user-kit-local/` | never touched | never touched |
-| `.synced-from` | rewritten (stack, kit version, stacks root and its version) | rewritten |
+| `.synced-from` | rewritten (stack, kit release and commit, stacks root and its commit) | rewritten |
 | Everything else in the project | never touched | never touched |
 
 **Copilot backup.** Keep your own copy of `.github/copilot-instructions.md`. Before regenerating
@@ -103,7 +103,7 @@ diff each seed you care about against its pristine copy in git history, run from
 sources are absolute paths:
 
 ```bash
-cat .synced-from   # version, source (the kit checkout), stack, stack_source (the stacks root), stack_version
+cat .synced-from   # release, version (the exact commit), source (the kit checkout), stack, stack_source (the stacks root), stack_version
 
 # a kit seed lives under common/ in the kit checkout, at `version`
 git -C <source> show <version>:./common/.claude/settings.json | diff - .claude/settings.json

@@ -227,7 +227,9 @@ for missing tools or stale instructions.
 node install.mjs spring-boot ../my-service
 ```
 
-To update, check out the kit version you want and repeat the install command.
+To update, pull the kit, or check out a [release](CHANGELOG.md) (`git checkout v1.0.0`), and repeat the install
+command. `release:` in your project's `.synced-from` is the one you have. To hear about new ones, choose *Watch →
+Custom → Releases* on GitHub.
 To switch stacks, preview and then run the same command with the new stack name. Review any
 preserved project context for references to the old stack. For initial setup, follow the
 [first task](#your-first-task).
@@ -266,7 +268,7 @@ your-project/
   .vscode/             settings.json (seed)
   .github/             copilot-instructions.md (generated)
   .agents/             skills.json hooks.json agent-kit-permissions.json (seeds) · rules/agent-kit-*.md agents/*.md (generated)
-  .synced-from         which stack and kit version this install came from
+  .synced-from         which stack, kit release and commit this install came from
 ```
 
 ### The three delivery natures

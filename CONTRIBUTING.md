@@ -31,6 +31,11 @@ The bar is
 [`common/.agent-kit/common/process/authoring/doc-style.md`](common/.agent-kit/common/process/authoring/doc-style.md)
 → *Commit messages*.
 
+**Releases.** [CHANGELOG.md](CHANGELOG.md)'s top version heading is the release: install stamps it. A change a
+consumer would notice adds its line under `## Unreleased` in the same commit. Releasing renames that heading to
+`## X.Y.Z — <date>` (major: a consumer must act, so it has an upgrade note; minor: something new; patch: the
+rest), tags that commit `vX.Y.Z`, and uses the section as the GitHub Release's text.
+
 **Pull requests.** Fork, branch, make the change, run `./verify.sh` until it passes, open a PR. Say in the
 description whether the change lives in `common/` (true of every stack) or in `stacks/<s>/` (true of one),
 and why: [the loop](#the-loop-that-makes-overwrite-the-right-behaviour) explains the radius. A stack of your

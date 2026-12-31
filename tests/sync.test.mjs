@@ -62,6 +62,8 @@ import {
   classifySeed,
   formatStackList,
   inspectInstallState,
+  readRelease,
+  readSyncedFrom,
   parseInstallArgs,
   readStackModules,
   resolveSeedBaseline,
@@ -2084,6 +2086,18 @@ if (process.platform !== "win32") {
     stripCodexConfigBlock(mixedCfg).toString("utf8") === mixedUserContent,
     "stripCodexConfigBlock round-trips mixed-EOL no-trailing-newline user content byte-identically",
   );
+}
+
+// The release: the changelog's top version heading, stamped; absent changelog, no line
+{
+  const relDir = path.join(tmp, "release");
+  fs.mkdirSync(relDir);
+  check(readRelease(relDir) === "", "no CHANGELOG.md reads as no release");
+  fs.writeFileSync(path.join(relDir, "CHANGELOG.md"), "# Changelog\n\n## Unreleased\n\n## 2.1.0 — 2030-01-01\n\n## 2.0.0 — 2029-01-01\n");
+  check(readRelease(relDir) === "2.1.0", "the newest numbered heading is the release, not Unreleased");
+  const shipped = readRelease(path.dirname(installMjsPath));
+  check(shipped !== "", "the kit's own CHANGELOG.md names a release");
+  check(readSyncedFrom(diffBaseA).release === shipped, ".synced-from carries the release");
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
